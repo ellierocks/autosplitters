@@ -1,30 +1,13 @@
 # autosplitters
 
-## Commands
+LiveSplit One autosplitters compiled to WebAssembly. Layout and commands are in
+[docs/development.md](docs/development.md#commands-what-ci-runs-from-the-repo-root).
 
-Build the wasm modules with `cargo build --release --locked --workspace`. Check formatting with `cargo fmt --all --check`.
-Run the LSW1 parity test on the host with `cargo test --locked --target x86_64-unknown-linux-gnu -p lsw1_wasm rooms_match_dolphin_asl`.
-The splitter entry points are `lsw1/src/lib.rs`, `lsw1-pc/src/lib.rs` and `sadx/src/lib.rs`. See [development](docs/development.md#commands-what-ci-runs-from-the-repo-root) for both Clippy targets.
-
-Cargo workspace of WebAssembly autosplitters for LiveSplit One in OBS on Linux.
-
-## Domain safeguards
-
-- Keep lsw1's supported ASL and Rust split logic in sync; update parity expectations
-  deliberately and document intentional differences.
-- GameCube memory is big-endian: read through `FromEndian`.
-- On Linux, attaching needs ptrace permission on OBS; see the
-  [lsw1 setup](lsw1/README.md#linux-allow-obs-to-read-dolphins-memory) for “Waiting to attach”.
-- Live split validation needs Dolphin, the game and OBS; ask the user to test live.
-- sadx imports WASI `clock_time_get` directly: asr's `Instant` exists only on WASI,
-  while this workspace targets `wasm32-unknown-unknown`. LiveSplit One links WASI
-  for modules importing it.
-
-## Checks
-
-Run the [CI commands](docs/development.md#commands-what-ci-runs-from-the-repo-root)
-from the repo root.
-
-`.cargo/config.toml` defaults to wasm; tests require the explicit
-`--target x86_64-unknown-linux-gnu`. The no_std libraries only link for wasm, so
-host clippy needs `--tests`.
+- The default target is wasm, so host tests need `--target x86_64-unknown-linux-gnu`, and host clippy
+  also needs `--tests`.
+- `lsw1/dolphin.asl` and the Rust port must split the same way. A parity test compares them; change its
+  expectations only on purpose.
+- GameCube memory is big-endian: read it through `FromEndian`.
+- sadx imports WASI `clock_time_get` directly because asr's `Instant` exists only on WASI, which this
+  target isn't.
+- Real splitting needs Dolphin, the game and OBS, so ask Ellie to test live.
