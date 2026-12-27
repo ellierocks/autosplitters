@@ -65,6 +65,116 @@ pub(crate) struct State {
     pub(crate) currscene: u8,
     pub(crate) door: ArrayCString<16>,
     pub(crate) levelpath: ArrayCString<64>,
+    /// The scene to load next, -1 for none. It is held through the fade before the load.
+    pub(crate) request: i32,
+    /// 0 in Story, 1 in Free Play.
+    pub(crate) free_play: u8,
+    /// Podrace's Nocuts Noships mod is on (see `memory::NOCUTS`).
+    pub(crate) nocuts: bool,
+}
+
+// Under Nocuts Noships, Story never loads a status screen, so `status` can't show the end of a
+// chapter. The request for the screen, or for the outro before it, does. Scenes have the same
+// numbers as on GameCube, where `../../lsw1/src/lib.rs` splits every chapter this way.
+
+/// Story chapters, from the first scene of each to its status screen. The bonus level isn't
+/// here: the mod still loads its status screen.
+const CHAPTERS: &[(i32, i32)] = &[
+    (0, 6),
+    (7, 13),
+    (14, 22),
+    (23, 32),
+    (33, 43),
+    (44, 50),
+    (52, 61),
+    (62, 71),
+    (72, 75),
+    (76, 78),
+    (79, 83),
+    (86, 87),
+    (88, 97),
+    (98, 99),
+    (100, 104),
+    (105, 110),
+    (111, 115),
+];
+/// The outros that lead only to their chapter's status screen.
+const OUTROS: &[i32] = &[5, 12, 21, 30, 31, 42, 59, 60, 74, 82, 95, 96];
+
+/// The first scene of the chapter that this one is in.
+fn chapter_of(scene: i32) -> Option<i32> {
+    CHAPTERS
+        .iter()
+        .find(|&&(first, last)| (first..=last).contains(&scene))
+        .map(|&(first, _)| first)
+}
+
+/// How often the game is sampled.
+pub(crate) const TICKS_PER_SECOND: u32 = 60;
+
+/// The last few values something had. Podrace's co-op rollback puts back the game's memory
+/// from a few frames earlier and plays them again, so reading it from outside can show a
+/// change, its undoing and the change again within a fraction of a second.
+struct Recent<T>([Option<(T, u32)>; 4]);
+
+impl<T> Default for Recent<T> {
+    fn default() -> Self {
+        Self([const { None }; 4])
+    }
+}
+
+impl<T: Copy + PartialEq> Recent<T> {
+    /// Notes this sample's value, and says whether it was already the value within the last
+    /// second: then it is no change, or only a rollback's.
+    fn had(&mut self, value: T) -> bool {
+        for slot in &mut self.0 {
+            *slot = slot
+                .map(|(value, age)| (value, age + 1))
+                .filter(|&(_, age)| age <= TICKS_PER_SECOND);
+        }
+        if let Some((_, age)) = self.0.iter_mut().flatten().find(|(v, _)| *v == value) {
+            *age = 0;
+            return true;
+        }
+        let oldest = self
+            .0
+            .iter_mut()
+            .max_by_key(|slot| slot.map_or(u32::MAX, |(_, age)| age));
+        if let Some(slot) = oldest {
+            *slot = Some((value, 0));
+        }
+        false
+    }
+}
+
+/// Recent values of what a split or a room waits for a change of. `start` and `title` aren't
+/// here: they only start a stopped timer, where seeing the change twice does nothing.
+#[derive(Default)]
+pub(crate) struct History {
+    status: Recent<Option<u8>>,
+    door: Recent<[u8; 16]>,
+    levelpath: Recent<[u8; 64]>,
+    request: Recent<i32>,
+}
+
+impl History {
+    /// The last sample as the rules should see it, without changes that a rollback replayed.
+    pub(crate) fn before(&mut self, old: State, current: &State) -> State {
+        let mut old = old;
+        if self.status.had(current.status) {
+            old.status = current.status;
+        }
+        if self.door.had(bytemuck::cast(current.door)) {
+            old.door = current.door;
+        }
+        if self.levelpath.had(bytemuck::cast(current.levelpath)) {
+            old.levelpath = current.levelpath;
+        }
+        if self.request.had(current.request) {
+            old.request = current.request;
+        }
+        old
+    }
 }
 
 #[derive(Default)]
@@ -89,10 +199,33 @@ pub(crate) struct Engine {
     kamino_door10out_split: bool,
     factory_door8out_split: bool,
     kashyyyk_forest_split: bool,
+    /// The chapter whose end has split under Nocuts Noships: its outro and status screen can both
+    /// be requested, and only the first counts.
+    ended: Option<i32>,
 }
 
 impl Engine {
+    /// Whether a chapter ends with this tick's new request, under Nocuts Noships. The vehicle
+    /// chapters it skips don't split.
+    fn chapter_ended(&mut self, old: &State, current: &State) -> bool {
+        let request = current.request;
+        if !current.nocuts || current.free_play != 0 || request == old.request {
+            return false;
+        }
+        if !OUTROS.contains(&request) && !CHAPTERS.iter().any(|&(_, status)| status == request) {
+            return false;
+        }
+        let chapter = chapter_of(request);
+        let first = self.ended != chapter;
+        self.ended = chapter;
+        first
+    }
+
     pub(crate) fn update(&mut self, settings: &Settings, old: &State, current: &State) {
+        if self.ended != chapter_of(current.currscene.into()) {
+            self.ended = None;
+        }
+
         if current.levelpath.as_bytes() == b"levels\\Map\\Map_E" {
             self.diner_leeway = 60; // ~1 second of leeway at refreshRate 60, counts down every tick you're not in the diner
         } else if self.diner_leeway > 0 {
@@ -219,6 +352,10 @@ impl Engine {
         old: &State,
         current: &State,
     ) -> bool {
+        if self.chapter_ended(old, current) {
+            return true;
+        }
+
         // ----- Level Complete (generic, applies across levels) -----
         if current.status == Some(18) && old.status == Some(0) {
             return true;

@@ -32,7 +32,16 @@ code signatures, preserving compatibility with `lsw1-jp-patch` debug labels,
 cutscene pausing and resolution changes. It does not hash the installed exe.
 Patch 2 and other builds are rejected before any JP gameplay globals are read.
 
-Generic level-complete splitting reads JP `0x79A845` and follows Joey's
+Podrace's **Nocuts Noships** mod never loads Story's status screens, so with it on
+a chapter splits when the game asks for the screen, or for the outro before it.
+That is the rule the [GameCube splitter](../lsw1/README.md#how-it-splits) uses. The
+vehicle chapters it skips don't split: leave them out of your splits. The end of
+Negotiations is confirmed with it in two recorded runs.
+
+In **Podrace co-op**, a door, room or chapter change that a rollback replays counts
+once: a value the game already had within the last second is not a new change.
+
+Otherwise, generic level-complete splitting reads JP `0x79A845` and follows Joey's
 `0/5 → 18` predicates. The JP status-screen code loads the two sound bits that
 produce 18; the running engine's sample table and a Cruiser completion capture
 corroborate the mapping. Ellie also confirmed Negotiations (1-1) status-screen

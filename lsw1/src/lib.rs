@@ -40,18 +40,6 @@ const LEVEL: u32 = 0x804093AC;
 const GAMESTATE: u32 = 0x804093B0;
 // `poll` reads both with one read.
 const _: () = assert!(GAMESTATE == LEVEL + 4);
-/// 0 in Story, 1 in Free Play.
-const FREE_PLAY: u32 = 0x804091F8;
-/// The level switch's read of the request (`lwz r10, lbl_804093B0` in Menu_FullReset).
-/// Nocuts Noships 3.5 and later hook it (a Gecko C2 code, which replaces the
-/// instruction with a branch to its code) to run Story's status screens without loading them.
-/// The retail instruction there is `lwz r10, -0x6690(r13)` (0x814D9970).
-const STATUS_SKIP_HOOK: u32 = 0x800A170C;
-
-/// Whether a PowerPC instruction is an unconditional branch (`b`, primary opcode 18).
-fn is_branch(instruction: u32) -> bool {
-    instruction >> 26 == 18
-}
 /// The save slot in use (`lbl_80408234`), -1 for none. Choosing New Game on the title
 /// menu sets it to -1 on the frame A is pressed, in the same block that requests the
 /// Diner (`Menu_Unknown1_HandleSelection`, case 0). Loading a save requests the Diner from
@@ -151,12 +139,6 @@ const VADER: i32 = 111;
 /// Noships' list): FailedNeg_Outro, Gungan_Outro2, Rescue_Outro, PodRace_Outro1/2,
 /// Retake_Outro, Kamino_Outro1/2, Jedi_Outro, Dooku_Outro and Cruiser_Outro1/2.
 const OUTROS: &[i32] = &[5, 12, 21, 30, 31, 42, 59, 60, 74, 82, 95, 96];
-/// The first level of each vehicle chapter (PodRace_Arrival1, Gunship_A, Dogfight_A).
-/// Under Nocuts Noships, requesting one in Story completes the chapter without loading it.
-const VEHICLE_STARTS: &[i32] = &[PODRACE, GUNSHIP, 86];
-/// Chapters whose skipped status screen continues straight into a vehicle chapter
-/// (Escape into the podrace, Jedi Battle into Gunship), completing that one as well.
-const BEFORE_VEHICLE: &[i32] = &[ESCAPE, 72];
 
 /// The chapter (its first level index) a level belongs to.
 fn chapter_of(level: i32) -> Option<i32> {
@@ -278,13 +260,79 @@ struct Watched {
     level: i32,
     save_slot: i32,
     door: ArrayCString<16>,
-    free_play: u32,
-    /// Nocuts Noships' status screen skip is installed.
-    status_skip: bool,
     scene_playing: u32,
     scene: u32,
     /// The scene that started last has its own music.
     scene_music: bool,
+}
+
+/// The runtime's default tick rate.
+const TICKS_PER_SECOND: u32 = 120;
+
+/// The last few values something had. Podrace's co-op rollback puts back the game's memory
+/// from a few frames earlier and plays them again, so reading it from outside can show a
+/// change, its undoing and the change again within a fraction of a second.
+struct Recent<T>([Option<(T, u32)>; 4]);
+
+impl<T> Default for Recent<T> {
+    fn default() -> Self {
+        Self([const { None }; 4])
+    }
+}
+
+impl<T: Copy + PartialEq> Recent<T> {
+    /// Notes this sample's value, and says whether it was already the value within the last
+    /// second: then it is no change, or only a rollback's.
+    fn had(&mut self, value: T) -> bool {
+        for slot in &mut self.0 {
+            *slot = slot
+                .map(|(value, age)| (value, age + 1))
+                .filter(|&(_, age)| age <= TICKS_PER_SECOND);
+        }
+        if let Some((_, age)) = self.0.iter_mut().flatten().find(|(v, _)| *v == value) {
+            *age = 0;
+            return true;
+        }
+        let oldest = self
+            .0
+            .iter_mut()
+            .max_by_key(|slot| slot.map_or(u32::MAX, |(_, age)| age));
+        if let Some(slot) = oldest {
+            *slot = Some((value, 0));
+        }
+        false
+    }
+}
+
+/// Recent values of everything a rule waits for a change of.
+#[derive(Default)]
+struct History {
+    gamestate: Recent<i32>,
+    level: Recent<i32>,
+    door: Recent<[u8; 16]>,
+    /// `scene_playing` and `scene`: the same scene again so soon is a rollback's.
+    scene: Recent<(u32, u32)>,
+}
+
+impl History {
+    /// The last sample as the rules should see it, without changes that a rollback replayed.
+    fn before(&mut self, old: Watched, cur: &Watched) -> Watched {
+        let mut old = old;
+        if self.gamestate.had(cur.gamestate) {
+            old.gamestate = cur.gamestate;
+        }
+        if self.level.had(cur.level) {
+            old.level = cur.level;
+        }
+        if self.door.had(bytemuck::cast(cur.door)) {
+            old.door = cur.door;
+        }
+        if self.scene.had((cur.scene_playing, cur.scene)) {
+            old.scene_playing = cur.scene_playing;
+            old.scene = cur.scene;
+        }
+        old
+    }
 }
 
 struct Emu {
@@ -324,8 +372,6 @@ impl Emu {
             level,
             save_slot: self.read(SAVE_SLOT)?,
             door: self.read_door()?,
-            free_play: self.read(FREE_PLAY)?,
-            status_skip: is_branch(self.read(STATUS_SKIP_HOOK)?),
             scene_playing,
             scene,
             scene_music: self.scene_music(scene),
@@ -412,9 +458,6 @@ fn action(
             splits.ended = None;
         }
     }
-    if !matches!(phase, TimerState::Running | TimerState::Paused) {
-        splits.pending = 0;
-    }
     let reset = || {
         if should_start(s, old, cur) {
             Action::Restart
@@ -442,9 +485,6 @@ struct Splits {
     /// The chapter whose end has split in this visit: its outro and status level are
     /// both requested, and only the first counts.
     ended: Option<i32>,
-    /// Chapter splits still owed, one per tick, when Nocuts Noships completes two
-    /// chapters at once.
-    pending: u8,
 }
 
 fn room_reached(room: &Room, old: &Watched, cur: &Watched) -> bool {
@@ -479,31 +519,17 @@ fn room_split(splits: &mut Splits, old: &Watched, cur: &Watched) -> bool {
     false
 }
 
-/// Chapters that end with this tick's new level request.
-fn chapters_ended(splits: &mut Splits, old: &Watched, cur: &Watched) -> u8 {
+/// Whether a chapter ends with this tick's new level request. The vehicle chapters that Nocuts
+/// Noships skips never get this far, so they don't split.
+fn chapter_ended(splits: &mut Splits, old: &Watched, cur: &Watched) -> bool {
     let request = cur.gamestate;
-    if request == old.gamestate {
-        return 0;
+    if request == old.gamestate || !ends_chapter(request) {
+        return false;
     }
-    // Nocuts Noships' Story hook (see `STATUS_SKIP_HOOK`) completes a vehicle chapter as
-    // soon as its first level is requested, and the vehicle chapter after Escape or Jedi
-    // Battle along with them, without that request ever being seen.
-    let skipping = cur.status_skip && cur.free_play == 0;
-    if skipping && VEHICLE_STARTS.contains(&request) {
-        return 1;
-    }
-    let Some(chapter) = chapter_of(request).filter(|_| ends_chapter(request)) else {
-        return 0;
-    };
-    if splits.ended == Some(chapter) {
-        return 0;
-    }
-    splits.ended = Some(chapter);
-    if skipping && BEFORE_VEHICLE.contains(&chapter) {
-        2
-    } else {
-        1
-    }
+    let chapter = chapter_of(request);
+    let first = splits.ended != chapter;
+    splits.ended = chapter;
+    first
 }
 
 /// The final boss rooms (the door they are entered by) whose end scene ends the run.
@@ -520,9 +546,7 @@ fn end_scene(end: (i32, &[u8]), old: &Watched, cur: &Watched) -> bool {
 }
 
 fn should_split(s: &Settings, splits: &mut Splits, old: &Watched, cur: &Watched) -> bool {
-    splits.pending += chapters_ended(splits, old, cur);
-    if splits.pending > 0 {
-        splits.pending -= 1;
+    if chapter_ended(splits, old, cur) {
         return true;
     }
     if s.room && room_split(splits, old, cur) {
@@ -550,6 +574,7 @@ async fn main() {
         let emu = retry(attach).await;
         let mut old: Option<Watched> = None;
         let mut splits = Splits::default();
+        let mut history = History::default();
 
         while emu.process.is_open() {
             settings.update();
@@ -563,7 +588,9 @@ async fn main() {
                 continue;
             };
 
-            if let Some(old) = old {
+            let before = history.before(old.unwrap_or(cur), &cur);
+            if old.is_some() {
+                let old = before;
                 match action(&settings, &mut splits, timer::state(), &old, &cur) {
                     Some(Action::Start) => timer::start(),
                     Some(Action::Reset) => timer::reset(),
@@ -1004,6 +1031,48 @@ mod tests {
         ));
     }
 
+    /// The splits in these samples, each held for `hold` ticks, as `main` counts them.
+    fn sampled(s: &Settings, states: &[Watched], hold: u32) -> usize {
+        let (mut history, mut splits) = (History::default(), Splits::default());
+        let mut old = states[0];
+        history.before(old, &old);
+        let mut count = 0;
+        for cur in states {
+            for _ in 0..hold {
+                let before = history.before(old, cur);
+                let done = action(s, &mut splits, TimerState::Running, &before, cur);
+                count += (done == Some(Action::Split)) as usize;
+                old = *cur;
+            }
+        }
+        count
+    }
+
+    #[test]
+    fn changes_replayed_by_a_rollback_split_once() {
+        let on = settings(true, true);
+        let (track, lap, next) = (inside(27, ""), inside(27, "door_B"), inside(27, "door_C"));
+        // A lap, seen going back and forth, then the next door, whose undoing shows the lap
+        // door again long after the lap.
+        let laps = [track, lap, track, lap, track, lap];
+        assert_eq!(sampled(&on, &laps, 3), 1);
+        assert_eq!(sampled(&on, &[track, lap, next], 600), 1);
+        let mut late: Vec<Watched> = [[track; 300], [lap; 300]].concat();
+        late.extend([next, lap, next, lap, next]);
+        assert_eq!(sampled(&on, &late, 1), 1);
+        // Real laps are far apart.
+        assert_eq!(sampled(&on, &[track, lap, next, lap, next, lap], 600), 2);
+
+        // A final split when the run has more after it, and a level that loads again.
+        let (fight, scene) = (maul_room(0, 0, false), maul_room(0x8100_0000, 1, true));
+        assert_eq!(
+            sampled(&on, &[fight, scene, fight, scene, fight, scene], 2),
+            1
+        );
+        let (a, b) = (inside(112, ""), inside(113, ""));
+        assert_eq!(sampled(&on, &[a, b, a, b], 2), 1);
+    }
+
     /// A Story or Free Play state in this level, requesting `gamestate`.
     fn requesting(level: i32, gamestate: i32) -> Watched {
         Watched {
@@ -1069,94 +1138,28 @@ mod tests {
         }
     }
 
-    fn nocuts(state: Watched) -> Watched {
-        Watched {
-            status_skip: true,
-            ..state
+    #[test]
+    fn vehicle_chapters_that_nocuts_noships_skips_do_not_split() {
+        let off = settings(false, false);
+        for (states, chapters) in [
+            // Rescue_Outro is requested, then Retake_Intro1 is loaded: Escape only.
+            (
+                [requesting(20, -1), requesting(20, 21), requesting(33, -1)],
+                1,
+            ),
+            // Jedi_Outro, then the Diner: Jedi Battle only.
+            (
+                [requesting(73, -1), requesting(73, 74), requesting(123, -1)],
+                1,
+            ),
+            // The Diner's Episode III door requests Dogfight_A, and Cruiser_A is loaded.
+            (
+                [requesting(123, -1), requesting(123, 86), requesting(88, -1)],
+                0,
+            ),
+        ] {
+            assert_eq!(split_count(&off, &states), chapters);
         }
-    }
-
-    #[test]
-    fn nocuts_story_splits_the_chapters_it_completes() {
-        let off = settings(false, false);
-        // Rescue_Outro is requested; the hook completes Escape and the podrace and
-        // loads Retake_Intro1 instead.
-        let escape = [
-            nocuts(requesting(20, -1)),
-            nocuts(requesting(20, 21)),
-            nocuts(requesting(20, 33)),
-            nocuts(requesting(33, -1)),
-            nocuts(requesting(33, -1)),
-        ];
-        assert_eq!(
-            run(&off, &escape),
-            [Some(Action::Split), Some(Action::Split), None, None]
-        );
-        // Jedi_Outro: Jedi Battle and Gunship.
-        assert_eq!(
-            split_count(
-                &off,
-                &[
-                    nocuts(requesting(73, -1)),
-                    nocuts(requesting(73, 74)),
-                    nocuts(requesting(79, -1))
-                ]
-            ),
-            2
-        );
-        // The Diner's Episode III door requests Dogfight_A, which the hook completes.
-        assert_eq!(
-            split_count(
-                &off,
-                &[nocuts(requesting(123, -1)), nocuts(requesting(123, 86))]
-            ),
-            1
-        );
-        // A chapter without a vehicle after it splits once.
-        assert_eq!(
-            split_count(
-                &off,
-                &[nocuts(requesting(10, -1)), nocuts(requesting(10, 12))]
-            ),
-            1
-        );
-        // Without Nocuts Noships, or in Free Play, vehicle chapters are played.
-        assert_eq!(
-            split_count(&off, &[requesting(20, -1), requesting(20, 21)]),
-            1
-        );
-        assert_eq!(
-            split_count(&off, &[requesting(123, -1), requesting(123, 86)]),
-            0
-        );
-        let free_play = |state| Watched {
-            free_play: 1,
-            ..nocuts(state)
-        };
-        assert_eq!(
-            split_count(
-                &off,
-                &[free_play(requesting(20, -1)), free_play(requesting(20, 22))]
-            ),
-            1
-        );
-    }
-
-    #[test]
-    fn queued_splits_are_dropped_when_the_run_stops() {
-        let off = settings(false, false);
-        let mut splits = Splits::default();
-        let (old, cur) = (nocuts(requesting(20, -1)), nocuts(requesting(20, 21)));
-        assert_eq!(
-            action(&off, &mut splits, TimerState::Running, &old, &cur),
-            Some(Action::Split)
-        );
-        assert_eq!(splits.pending, 1);
-        assert_eq!(
-            action(&off, &mut splits, TimerState::NotRunning, &cur, &cur),
-            None
-        );
-        assert_eq!(splits.pending, 0);
     }
 
     #[test]
@@ -1168,9 +1171,6 @@ mod tests {
         for &outro in OUTROS {
             assert!(chapter_of(outro).is_some(), "{outro}");
             assert!(ends_chapter(outro));
-        }
-        for chapter in BEFORE_VEHICLE.iter().chain(VEHICLE_STARTS) {
-            assert!(CHAPTERS.iter().any(|&(first, _)| first == *chapter));
         }
     }
 
@@ -1271,8 +1271,6 @@ mod tests {
         for (addr, read) in [
             (LEVEL, "level"),
             (GAMESTATE, "gamestate"),
-            (FREE_PLAY, "freeplay"),
-            (STATUS_SKIP_HOOK, "hook"),
             (SCENE_PLAYING, "sceneplaying"),
             (SCENE, "scene"),
         ] {
@@ -1293,9 +1291,15 @@ mod tests {
             );
             assert!(asl.contains(&line), "{line}");
         };
+        for line in [
+            "if (vars.Had(\"gamestate \" + current.gamestate)) old.gamestate = current.gamestate;",
+            "if (vars.Had(\"level \" + current.level)) old.level = current.level;",
+            "if (vars.Had(\"door \" + current.door)) old.door = current.door;",
+            "if (vars.Had(\"scene \" + current.sceneplaying + \" \" + current.scene)) {",
+        ] {
+            assert!(asl.contains(line), "{line}");
+        }
         list("Outros", OUTROS);
-        list("VehicleStarts", VEHICLE_STARTS);
-        list("BeforeVehicle", BEFORE_VEHICLE);
         for (setting, (chapter, door)) in
             [("maul", MAUL_END), ("vader", VADER_END), ("anh", ANH_END)]
         {

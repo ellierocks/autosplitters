@@ -39,6 +39,14 @@ diner-to-title transitions; other routes and New Game remain untested.
 | `cutscene` byte | `0x78D04C` | `0x78B30C` (`0x38B30C`) | **Derived candidate; timing unverified.** This JP global counts active cutscene instances. `0x41CDE0` zeroes it at `0x41CEC7`, walks eight slots, and increments it at `0x41D23A` for active instances. Start routine `0x41D8B0` writes 1 at `0x41DC5C`; render routine `0x41D780` checks >0. This supports the ASL's `==1` outro check. It is distinct from the engine playing flag `0x32A02E8`. No readable patch 2 writer was available to prove the cross-build correspondence; verify on each outro. |
 | `status` byte | `0x79C58D` | `0x79A845` (`0x39A845`) | **Derived and observed on Cruiser.** SFX snapshot `0x79A7F8+0x4D`. The status-scene branch of `0x488170` adds physical sounds 617 and 620, producing `0x12` here; traced through `0x4BD700` and snapshot copy at `0x488BCC`. Both running-engine IDs and Cruiser `0 → 18 → 0` behavior were observed. Negotiations scene 6 and Cruiser scene 97 both select this branch. Generic completion reads this byte; Kamino `5 → 18` remains source parity pending live validation. |
 
+Three more reads aren't in the ASL. They split chapters under Podrace's Nocuts Noships mod:
+
+| Value | JP VA (RVA) | Evidence |
+|---|---|---|
+| Pending scene, int32 | `0x772438` (`0x372438`) | -1 for none. GC counterpart `lbl_804093B0`. Seen going to 5 at the end of Negotiations, then to the next scene. |
+| Free Play, byte | `0x7992F8` (`0x3992F8`) | 0 in Story. GC counterpart `lbl_804091F8`. |
+| Mod installed, 2 code bytes | `0x492E0A` (`0x92E0A`) | Stock `74 08`; the mod writes `EB 34`. |
+
 These mappings are separate conclusions: initialized data moves by `+0xFF0`
 for `currscene`, `-0x3D0` for `title`; other code-derived globals happen to have
 a `-0x1D40` difference. The supplied LEGO Options flag moves by `-0x1D40`, its

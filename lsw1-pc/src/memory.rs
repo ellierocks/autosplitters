@@ -12,6 +12,12 @@ const CUTSCENE: u64 = 0x0038_b30c;
 const DOOR: u64 = 0x0039_93a0;
 const LEVELPATH: u64 = 0x0037_31fc;
 const CURRSCENE: u64 = 0x0037_2434;
+const REQUEST: u64 = 0x0037_2438;
+const FREE_PLAY: u64 = 0x0039_92f8;
+/// The status screen's test for Jump. Only Podrace's Nocuts Noships mod changes it, from a
+/// `je` to a `jmp` over the test.
+const NOCUTS: u64 = 0x0009_2e0a;
+const NOCUTS_CODE: [u8; 2] = [0xeb, 0x34];
 
 // These code windows avoid all lsw1-jp-patch debug/resolution edits and have no
 // relocation-sensitive absolute addresses, so a relocated JP image also works.
@@ -134,6 +140,9 @@ fn read_state(
         currscene: scene,
         door: value(&mut read, base + DOOR)?,
         levelpath: value(&mut read, path)?,
+        request: value(&mut read, base + REQUEST)?,
+        free_play: value(&mut read, base + FREE_PLAY)?,
+        nocuts: value::<[u8; 2]>(&mut read, base + NOCUTS)? == NOCUTS_CODE,
     };
     // The path is the first field of a double-buffered world object. Do not
     // mix a room from one buffer with the globals from its successor.

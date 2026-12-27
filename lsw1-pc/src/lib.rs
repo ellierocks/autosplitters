@@ -12,7 +12,7 @@ use asr::{
     settings::Gui,
     timer::{self, TimerState},
 };
-use logic::{Engine, Settings};
+use logic::{Engine, History, Settings, TICKS_PER_SECOND};
 
 asr::async_main!(stable);
 asr::panic_handler!();
@@ -25,13 +25,15 @@ async fn main() {
         asr::print_message("Attached to LEGO Star Wars Japanese PC 1.0 (experimental)");
         game.process
             .until_closes(async {
-                asr::set_tick_rate(60.0);
+                asr::set_tick_rate(TICKS_PER_SECOND.into());
                 let mut engine = Engine::default();
+                let mut history = History::default();
                 let mut old = None;
                 loop {
                     settings.update();
                     if let Some(current) = game.poll() {
-                        if let Some(previous) = old {
+                        let previous = history.before(old.unwrap_or(current), &current);
+                        if old.is_some() {
                             engine.update(&settings, &previous, &current);
                             match timer::state() {
                                 TimerState::NotRunning => {

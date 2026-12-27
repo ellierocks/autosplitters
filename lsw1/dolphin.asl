@@ -106,18 +106,25 @@ startup {
     vars.Outros = new HashSet<int> { 5, 12, 21, 30, 31, 42, 59, 60, 74, 82, 95, 96 };
     vars.EndsChapter = (Func<int, bool>)(request => vars.Outros.Contains(request)
         || chapters.Any(c => c[1] == request));
-    // Nocuts Noships' Story hook completes a vehicle chapter when its first level is
-    // requested (PodRace_Arrival1, Gunship_A, Dogfight_A), and the one after Escape or
-    // Jedi Battle along with that chapter.
-    vars.VehicleStarts = new HashSet<int> { 23, 76, 86 };
-    vars.BeforeVehicle = new HashSet<int> { 14, 72 };
+
+    // Podrace's co-op rollback puts back RAM from a few frames earlier and plays them again,
+    // so reading it can show a change, its undoing and the change again within a fraction of
+    // a second. Whether something already had this value within the last second: then it is
+    // no change, or only a rollback's.
+    var lastSeen = new Dictionary<string, long>();
+    vars.LastSeen = lastSeen;
+    vars.Had = (Func<string, bool>)(value => {
+        long now = Stopwatch.GetTimestamp(), last;
+        bool had = lastSeen.TryGetValue(value, out last) && now - last <= Stopwatch.Frequency;
+        lastSeen[value] = now;
+        return had;
+    });
 }
 
 init {
     vars.Taken = new HashSet<int>();
     vars.Laps = 0;
     vars.Ended = -1;
-    vars.Pending = 0;
     vars.Mem1 = IntPtr.Zero;
     vars.NextScan = 0L;
     vars.HasSample = false;
@@ -136,17 +143,14 @@ update {
 
     // level: the loaded level (a level-table index; 124 is the title). gamestate: the
     // level requested next (-1 for none), held through the fade out before it loads.
-    // freeplay: 0 in Story. hook: the instruction Nocuts Noships' status screen skip
-    // replaces with a branch. sceneplaying/scene: nonzero while a cutscene plays, then the
-    // scene that started last (never cleared).
-    int gamestate, level, saveslot, freeplay, hook, sceneplaying, scene;
+    // sceneplaying/scene: nonzero while a cutscene plays, then the scene that started last
+    // (never cleared).
+    int gamestate, level, saveslot, sceneplaying, scene;
     string door;
     if (game.ReadValue<uint>(mem1 + 0x1C) != 0x3D9F33C2
         || !game.ReadValue(mem1 + 0x4093B0, out gamestate)
         || !game.ReadValue(mem1 + 0x4093AC, out level)
         || !game.ReadValue(mem1 + 0x408234, out saveslot)
-        || !game.ReadValue(mem1 + 0x4091F8, out freeplay)
-        || !game.ReadValue(mem1 + 0xA170C, out hook)
         || !game.ReadValue(mem1 + 0x40AFAC, out sceneplaying)
         || !game.ReadValue(mem1 + 0x40AFB0, out scene)
         || !game.ReadString(mem1 + 0x1DC964, ReadStringType.ASCII, 16, out door)) {
@@ -159,9 +163,6 @@ update {
     current.gamestate = be(gamestate);
     current.level = be(level);
     current.saveslot = be(saveslot);
-    current.freeplay = be(freeplay);
-    // An unconditional branch (`b`, primary opcode 18) instead of the retail load.
-    current.statusskip = ((uint)be(hook) >> 26) == 18;
     current.sceneplaying = be(sceneplaying);
     current.scene = (uint)be(scene);
     current.door = door;
@@ -178,12 +179,19 @@ update {
     }
 
     // The first sample after attaching or reopening a game has no previous frame.
+    if (!vars.HasSample) vars.LastSeen.Clear();
+    if (vars.Had("gamestate " + current.gamestate)) old.gamestate = current.gamestate;
+    if (vars.Had("level " + current.level)) old.level = current.level;
+    if (vars.Had("door " + current.door)) old.door = current.door;
+    if (vars.Had("scene " + current.sceneplaying + " " + current.scene)) {
+        old.sceneplaying = current.sceneplaying;
+        old.scene = current.scene;
+    }
     if (!vars.HasSample) {
         vars.HasSample = true;
         vars.Taken.Clear();
         vars.Laps = 0;
         vars.Ended = -1;
-        vars.Pending = 0;
         return false;
     }
 
@@ -197,9 +205,6 @@ update {
         vars.Laps = 0;
         if (vars.Ended != vars.ChapterOf(current.level)) vars.Ended = -1;
     }
-    // Splits still queued when a run stops are dropped.
-    if (timer.CurrentPhase != TimerPhase.Running && timer.CurrentPhase != TimerPhase.Paused)
-        vars.Pending = 0;
 
     // A cutscene started since the last update. Nocuts Noships ends a scene on its first
     // frame, so the playing flag may never be seen set; the scene pointer still changes.
@@ -218,20 +223,13 @@ start {
 
 split {
     // Chapter ends: one split per chapter visit, when its outro or status level is first
-    // requested. Under Nocuts Noships in Story, the vehicle chapters it completes too.
-    if (current.gamestate != old.gamestate) {
-        int request = current.gamestate, ended = vars.ChapterOf(request);
-        bool skipping = current.statusskip && current.freeplay == 0;
-        if (skipping && vars.VehicleStarts.Contains(request)) {
-            vars.Pending++;
-        } else if (ended != -1 && vars.EndsChapter(request) && vars.Ended != ended) {
+    // requested. The vehicle chapters that Nocuts Noships skips never get this far.
+    if (current.gamestate != old.gamestate && vars.EndsChapter(current.gamestate)) {
+        int ended = vars.ChapterOf(current.gamestate);
+        if (vars.Ended != ended) {
             vars.Ended = ended;
-            vars.Pending += skipping && vars.BeforeVehicle.Contains(ended) ? 2 : 1;
+            return true;
         }
-    }
-    if (vars.Pending > 0) {
-        vars.Pending--;
-        return true;
     }
     if (settings["room"]) {
         if (vars.ChapterOf(current.level) == 23 && old.door != current.door && current.door == "door_B") {
