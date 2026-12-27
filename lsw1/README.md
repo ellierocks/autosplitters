@@ -37,9 +37,9 @@ the same in stock Dolphin and Podrace, with or without Nocuts Noships.
 
 - **Chapters** split when their last level ends: the moment the game asks for the chapter's status screen, or the
   outro level that leads to it. That is once per chapter visit, in Story and Free Play.
-- **Nocuts Noships** (3.5 and later) skips Story's status screens and vehicle chapters without loading them. The
-  splitter spots its hook and splits for each chapter it completes, including the podrace after Escape, Gunship
-  Cavalry after Jedi Battle and Battle over Coruscant from the Diner's Episode III door.
+- **Nocuts Noships** skips Story's status screens without loading them, but the game still asks for them, so chapters
+  split as usual. The vehicle chapters it skips (the podrace, Gunship Cavalry and Battle over Coruscant) don't split:
+  leave them out of your splits.
 - **Final splits** (the three End options) come when a cutscene with its own music starts in the final boss room,
   read from the game's cutscene system. Nocuts Noships still starts that scene, for a frame. If that split is missed,
   the chapter's split ends the run when its level ends.
@@ -87,6 +87,11 @@ This lasts until reboot. To keep it, put `kernel.yama.ptrace_scope = 0` in a fil
 
 These steps assume a native OBS install. A Flatpak sandbox needs a different approach.
 
+## Podrace co-op
+
+Podrace's rollback co-op puts the game's memory back a few frames and plays them again, up to many times a second. A
+change that a rollback replays counts once: a value the game already had within the last second is not a new change.
+
 ## How it finds the game
 
 The WebAssembly autosplitter checks stock Dolphin and the bundled Podrace emulators (`podrace-emu` and
@@ -95,5 +100,5 @@ offset 0x1C hold the GameCube magic `0xC2339F3D`. Game addresses are offsets int
 
 ## Status
 
-Attaching, auto start and the first split are confirmed working. The chapter, Nocuts Noships and final split rules
-are checked against the decomp and unit tests, and need a live run to confirm. Reset and room splits are untested.
+Attaching, auto start, chapter ends and resets are confirmed in Podrace, alone and in co-op with rollbacks. The final
+split rules are checked against the decomp and unit tests, and need a live run to confirm.

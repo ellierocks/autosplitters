@@ -152,6 +152,113 @@ fn unknown_completion_status_cannot_create_a_split() {
     }
 }
 
+/// A Story scene, requesting `request`, with Nocuts Noships on.
+fn nocuts(scene: u8, request: i32) -> State {
+    State {
+        nocuts: true,
+        currscene: scene,
+        request,
+        ..State::default()
+    }
+}
+
+#[test]
+fn nocuts_story_splits_the_chapters_that_are_played() {
+    let on = Settings::default();
+    for (states, chapters) in [
+        // Both the outro and the status screen can be requested.
+        ([nocuts(4, -1), nocuts(4, 5), nocuts(4, 6)], 1),
+        ([nocuts(10, -1), nocuts(10, 13), nocuts(17, -1)], 1),
+        // The podrace, Gunship and Battle over Coruscant are skipped.
+        ([nocuts(20, -1), nocuts(20, 22), nocuts(36, -1)], 1),
+        ([nocuts(73, -1), nocuts(73, 74), nocuts(80, -1)], 1),
+        ([nocuts(123, -1), nocuts(123, 86), nocuts(88, -1)], 0),
+        // Maul, if the end scene was too short to be seen.
+        ([nocuts(49, -1), nocuts(49, 50), nocuts(123, -1)], 1),
+        // The mod loads the bonus level's status screen, which `status` shows.
+        ([nocuts(121, -1), nocuts(121, 122), nocuts(122, -1)], 0),
+        // Leaving for the diner, and rooms.
+        ([nocuts(4, -1), nocuts(4, 123), nocuts(123, -1)], 0),
+        ([nocuts(2, -1), nocuts(2, 4), nocuts(4, -1)], 0),
+    ] {
+        assert_eq!(sampled(&on, &states, 5), chapters);
+        assert_eq!(
+            sampled(&on, &states.map(|s| State { free_play: 1, ..s }), 5),
+            0
+        );
+        assert_eq!(
+            sampled(&on, &states.map(|s| State { nocuts: false, ..s }), 5),
+            0
+        );
+    }
+    // The same chapter again, later.
+    let again = [
+        nocuts(4, -1),
+        nocuts(4, 6),
+        nocuts(8, -1),
+        nocuts(4, -1),
+        nocuts(4, 6),
+    ];
+    assert_eq!(sampled(&on, &again, 100), 2);
+    // A co-op rollback can take the request back and make it again.
+    let replayed = [nocuts(4, -1), nocuts(4, 6), nocuts(4, -1), nocuts(4, 6)];
+    assert_eq!(sampled(&on, &replayed, 2), 1);
+}
+
+/// The splits in these samples, each held for `hold` ticks, as `main` counts them.
+fn sampled(settings: &Settings, states: &[State], hold: usize) -> usize {
+    let (mut history, mut engine) = (History::default(), Engine::default());
+    let mut old = states[0];
+    history.before(old, &old);
+    let mut count = 0;
+    for current in states {
+        for _ in 0..hold {
+            let before = history.before(old, current);
+            count += split(&mut engine, settings, &before, current) as usize;
+            old = *current;
+        }
+    }
+    count
+}
+
+/// Podrace's co-op rollback puts back the memory of a few frames ago and plays them again.
+#[test]
+fn changes_replayed_by_a_rollback_split_once() {
+    let ruins = "levels\\episode_i\\chapter_02\\Invasion_B";
+    let track = "levels\\episode_i\\chapter_04\\PodRace_B";
+    let going = State {
+        status: Some(0),
+        ..at("", ruins)
+    };
+    let done = State {
+        status: Some(18),
+        ..going
+    };
+    for (before, after) in [
+        (going, done),
+        (at("", ruins), at("door_into_ruins1", ruins)),
+        (at("", track), at("door_B", track)),
+        (
+            at("", "levels\\episode_iii\\chapter_07\\Vader_A"),
+            at("", "levels\\episode_iii\\chapter_07\\Vader_B"),
+        ),
+    ] {
+        let replayed = [before, after, before, after, before, after];
+        assert_eq!(sampled(&rooms(), &replayed, 2), 1);
+    }
+    // Undoing the next door shows the last one again, long after it split.
+    let (one, two) = (at("door_into_ruins1", ruins), at("door_into_ruins2", ruins));
+    let mut states = [[at("", ruins); 200], [one; 200]].concat();
+    states.extend([two, one, two, one, two]);
+    assert_eq!(sampled(&rooms(), &states, 1), 2);
+    // Laps are far apart, so each still counts.
+    let (lap, next) = (at("door_B", track), at("door_C", track));
+    assert_eq!(
+        sampled(&rooms(), &[next, lap, next, lap, next, lap], 300),
+        2
+    );
+}
+
 #[test]
 fn generic_completion_is_unconditional_and_precedes_room_latches() {
     for previous in [0, 5] {
