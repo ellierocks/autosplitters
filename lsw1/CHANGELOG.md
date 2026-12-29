@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.10](https://github.com/ellierocks/autosplitters/compare/lsw1-v0.2.9...lsw1-v0.2.10) - 2026-12-29
+
+### Fixed
+
+- *(lsw1)* stop Game Time at doors that wait for a load, and limit it for a closed game ([#48](https://github.com/ellierocks/autosplitters/pull/48))
+
 ## [0.2.9](https://github.com/ellierocks/autosplitters/compare/lsw1-v0.2.8...lsw1-v0.2.9) - 2026-12-29
 
 ### Added
