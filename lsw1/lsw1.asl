@@ -222,12 +222,17 @@ startup {
         return false;
     });
 
-    // Ends this chapter, unless it already has in this visit. Its outro and its status screen come
-    // after each other, and only the first that splits counts.
+    // Ends this chapter, and says whether that splits. Its outro and its status screen come after each
+    // other, and only the first that splits counts. Older versions of Nocuts Noships skip a vehicle
+    // chapter by loading its last level and ending it at once, so the end of one only counts after 30
+    // seconds in the chapter. Really playing one takes minutes.
+    var vehicles = new HashSet<int> { 23, 76, 86 }; // Podrace, Gunship and Dogfight
     vars.End = (Func<int, bool>)(chapter => {
         bool first = chapter != -1 && vars.Ended != chapter;
         vars.Ended = chapter;
-        return first;
+        bool played = vars.Chapter == chapter
+            && Stopwatch.GetTimestamp() - vars.ChapterSince >= 30 * Stopwatch.Frequency;
+        return first && (played || !vehicles.Contains(chapter));
     });
 }
 
@@ -331,11 +336,18 @@ update {
         vars.Laps = 0;
         vars.Ended = -1;
         vars.WipingFrom = -1;
+        // The game was already in this chapter, for who knows how long.
+        vars.Chapter = vars.ChapterOf(current.level);
+        vars.ChapterSince = Stopwatch.GetTimestamp() - 30 * Stopwatch.Frequency;
         return false;
     }
 
     current.outroskipped = vars.SkippedOutro(old.level, current.level);
     int chapter = vars.ChapterOf(current.level);
+    if (vars.Chapter != chapter) {
+        vars.Chapter = chapter;
+        vars.ChapterSince = Stopwatch.GetTimestamp();
+    }
     if (vars.ChapterOf(old.level) != chapter) {
         vars.Taken.Clear();
         vars.Laps = 0;

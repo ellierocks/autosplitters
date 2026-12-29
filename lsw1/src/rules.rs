@@ -140,7 +140,7 @@ const CHAPTERS: &[(i32, i32)] = &[
     (72, 75), // Jedi Battle
     (GUNSHIP, 78),
     (DOOKU, 83),
-    (86, 87), // Dogfight
+    (DOGFIGHT, 87),
     (CHANCELLOR, 97),
     (98, 99), // Grievous
     (KASHYYYK, 104),
@@ -158,6 +158,7 @@ const KAMINO: i32 = 52;
 const FACTORY: i32 = 62;
 const GUNSHIP: i32 = 76;
 const DOOKU: i32 = 79;
+const DOGFIGHT: i32 = 86;
 const CHANCELLOR: i32 = 88;
 const KASHYYYK: i32 = 100;
 const RUIN: i32 = 105;
@@ -168,6 +169,12 @@ const VADER: i32 = 111;
 /// Dooku_Outro and Cruiser_Outro1/2.
 const OUTROS: &[i32] = &[5, 12, 21, 30, 31, 42, 59, 60, 74, DOOKU_OUTRO, 95, 96];
 const DOOKU_OUTRO: i32 = 82;
+
+/// The vehicle chapters. Older versions of Nocuts Noships skip one by loading its last level and
+/// ending it at once, so its end only counts after this many seconds in the chapter. Really playing
+/// one takes minutes.
+const VEHICLES: &[i32] = &[PODRACE, GUNSHIP, DOGFIGHT];
+const VEHICLE_MIN_SECONDS: u32 = 30;
 
 /// The chapter (its first level index) a level belongs to.
 fn chapter_of(level: i32) -> Option<i32> {
@@ -381,7 +388,6 @@ pub(crate) enum Action {
     Split,
 }
 
-#[derive(Default)]
 pub(crate) struct Engine {
     last: Option<State>,
     history: History,
@@ -394,6 +400,23 @@ pub(crate) struct Engine {
     ended: Option<i32>,
     /// The level the game is leaving, until the picture wipes to the new one.
     leaving: Option<i32>,
+    /// How many ticks the loaded level has been in its chapter. The highest number if the game was
+    /// already there when it was found.
+    in_chapter: u32,
+}
+
+impl Default for Engine {
+    fn default() -> Self {
+        Self {
+            last: None,
+            history: History::default(),
+            taken: 0,
+            laps: 0,
+            ended: None,
+            leaving: None,
+            in_chapter: u32::MAX,
+        }
+    }
 }
 
 impl Engine {
@@ -401,11 +424,16 @@ impl Engine {
     pub(crate) fn step(&mut self, s: &Settings, phase: TimerState, cur: State) -> Option<Action> {
         let last = self.last.replace(cur);
         let old = self.history.before(last.unwrap_or(cur), &cur);
-        last?;
+        let last = last?;
         let (old, cur) = (&old, &cur);
 
         let skipped = self.skipped_outro(old, cur);
         let chapter = chapter_of(cur.level);
+        self.in_chapter = if chapter_of(last.level) == chapter {
+            self.in_chapter.saturating_add(1)
+        } else {
+            0
+        };
         if chapter_of(old.level) != chapter {
             self.taken = 0;
             self.laps = 0;
@@ -483,7 +511,7 @@ impl Engine {
     fn split(&mut self, s: &Settings, old: &State, cur: &State) -> bool {
         let requested = cur.request != old.request;
         let ending = is_status(cur.request) || (s.dooku && cur.request == DOOKU_OUTRO);
-        if requested && ending && self.end(chapter_of(cur.request)) {
+        if requested && ending && self.end(cur, chapter_of(cur.request)) {
             return true;
         }
         if s.shop && cur.level == DINER && cur.shop_empty && !old.shop_empty {
@@ -500,7 +528,7 @@ impl Engine {
         ]
         .iter()
         .any(|(on, scenes)| *on && scenes.contains(&cur.cutscene));
-        if outro && scene_started(old, cur) && self.end(chapter_of(cur.level)) {
+        if outro && scene_started(old, cur) && self.end(cur, chapter_of(cur.level)) {
             return true;
         }
         // The game also forgets the door when it loads the status screen, after the chapter ended.
@@ -511,11 +539,14 @@ impl Engine {
             && ![DINER, TITLE].contains(&cur.request)
     }
 
-    /// Ends this chapter, unless it already has in this visit.
-    fn end(&mut self, chapter: Option<i32>) -> bool {
+    /// Ends this chapter, and says whether that splits: not if it already ended in this visit, nor
+    /// if it is a vehicle chapter that Nocuts Noships skips.
+    fn end(&mut self, cur: &State, chapter: Option<i32>) -> bool {
         let first = chapter.is_some() && self.ended != chapter;
         self.ended = chapter;
-        first
+        let played = chapter_of(cur.level) == chapter
+            && self.in_chapter >= VEHICLE_MIN_SECONDS * TICKS_PER_SECOND;
+        first && (played || !chapter.is_some_and(|chapter| VEHICLES.contains(&chapter)))
     }
 
     fn room(&mut self, old: &State, cur: &State) -> bool {

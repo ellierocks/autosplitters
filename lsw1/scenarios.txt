@@ -200,6 +200,51 @@ run
 0.5 level=89 request=89
 5 request=-1
 
+== the vehicle chapters that older versions of Nocuts Noships load for a moment don't split
++room
++rushend
+run
+5 level=21
+1 request=22 => split
+5 level=22 request=-1
+1 request=31
+0.5 level=31 request=-1
+1 request=32
+5 level=32 request=-1
+1 request=33
+5 level=33 request=-1
+9 level=74
+1 request=75 => split
+5 level=75 request=-1
+1 request=77
+0.5 level=77 request=-1
+0.5 scene=59 playing=1
+1 playing=0 request=78
+5 level=78 request=-1
+1 request=79
+5 level=79 request=-1
+1 request=83 => split
+5 level=83 request=-1
+1 request=86
+0.5 level=86 request=-1
+1 request=87
+5 level=87 request=-1
+1 request=88
+5 level=88 request=-1
+
+== vehicle chapters that are played split
+run
+40 level=29
+1 request=30
+5 level=30 request=-1
+1 request=32 => split
+5 level=32 request=-1
+40 level=76
+1 request=78 => split
+5 level=78 request=-1
+40 level=86
+1 request=87 => split
+
 == Podrace's co-op rollback replays Nocuts Noships going to the next chapter
 run
 5 level=4
@@ -330,7 +375,7 @@ run
 == Gunship Cavalry splits as the outro starts, not in the scene on the way in
 +rushend
 run
-2 level=77 door=GunshipA_B
+30 level=77 door=GunshipA_B
 2 scene=57 playing=1
 2 playing=0
 9 scene=59 playing=1 => split
