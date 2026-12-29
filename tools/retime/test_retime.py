@@ -1,4 +1,7 @@
 """Draws loads the way the game shows them and checks that they are found: python3 -m unittest discover tools/retime"""
+import argparse
+import contextlib
+import csv
 import io
 import shutil
 import subprocess
@@ -110,6 +113,25 @@ class Loads(unittest.TestCase):
         v.room(scene(), 0.05, first=0)
         self.assertEqual(v.loads(), [])
 
+    def test_very_short(self):
+        """It could be a load on a fast PC or none, so half of it counts."""
+        v = Video()
+        v.play(scene(), 1)
+        v.room(scene(), 0.034, first=0)
+        (load,) = v.loads()
+        self.assertEqual((load.kind, round(load.length, 3)), ("short", 0.025))
+
+    def test_running_timer(self):
+        """A timer over the game changes in every frame, which must not hide that the game stands still."""
+        v = Video()
+        v.play(scene(), 2)
+        end = v.room(scene(), 0.1)
+        for k, frame in enumerate(v.frames):
+            v.frames[k] = frame.copy()
+            v.frames[k][1:7, 18:22] = 250 if k % 2 else 10
+        (load,) = v.loads()
+        self.near(load, "room", end - 0.1 - 1 / 60, end, 0.02)
+
     def test_ship_flies_in(self):
         """Something that comes into a still picture is no load."""
         v, before = Video(), scene()
@@ -156,6 +178,51 @@ class Loads(unittest.TestCase):
         first, second = v.loads()
         self.near(first, "before crawl", start, possible)
         self.near(second, "after crawl", gone, end)
+
+    def test_crawl_after_a_menu(self):
+        """What a menu shows where START comes later must not count, and the text may come a little before START."""
+        v, after = Video(), scene()
+        menu = words(50, 70)
+        menu[11:19, [10, -10]] = menu[13:18, 68:92] = 200
+        prompt = STARS.copy()
+        prompt[13:18, 68:92] = 200
+        v.show(menu, 0.6)
+        v.show(words(30, 90), 1.5)
+        start = v.now + 0.125  # it asks for the next chapter a little later
+        v.show(STARS, 2)
+        v.show(words(100, 110), 0.2)
+        possible = v.now
+        v.show(np.maximum(prompt, words(80, 100)), 0.5)
+        v.fade(words(80, 100), STARS, 0.84)
+        gone = v.now + 0.16
+        v.show(STARS, 0.56)
+        end = v.now
+        v.wipe(after, STARS, 1.0, "b", first=0.04)
+        v.show(after, 1)
+        first, second = v.loads()
+        self.near(first, "before crawl", start, possible)
+        self.near(second, "after crawl", gone, end)
+
+    def test_autosave(self):
+        """The status screen saves for 4.2 s once its icons have faded, which is as long on every PC and so no load."""
+        for fps in (60, 30):
+            for text in (True, False):  # an episode's ending has none
+                with self.subTest(fps=fps, text=text):
+                    v, after, menu, prompt = Video(fps), scene(), STARS.copy(), STARS.copy()
+                    menu[10:21, 12:26] = menu[10:21, -26:-12] = 150
+                    prompt[13:18, 68:92] = 200
+                    v.show(menu, 2)
+                    v.fade(menu, STARS, 1)
+                    start = v.now + 4.22
+                    v.show(STARS, 4.52)
+                    end = v.now
+                    if text:
+                        v.show(np.maximum(prompt, words(80, 100)), 1)
+                        v.fade(words(80, 100), STARS, 0.84)
+                        v.show(STARS, 0.56)
+                    v.wipe(after, STARS, 1.0, "b", first=0.04)
+                    v.show(after, 1)
+                    self.near(v.loads()[0], "before crawl" if text else "room", start, end, 0.05)
 
     def test_crawl_without_text(self):
         """START was pressed before there was any text. The crawl still fades for a second."""
@@ -205,8 +272,11 @@ class Loads(unittest.TestCase):
     def test_closed_game(self):
         """The game is gone until its first legal screen, and loads the title while its last text fades."""
         v, legal, text = Video(), words(20, 100, BLACK), words(40, 60, BLACK, 10)
+        saved = STARS.copy()
+        saved[21:26, 65:95] = saved[69:74, 65:95] = 170
         v.play(scene(), 1)
-        closed = v.now
+        v.show(saved, 1)
+        closed = v.now + retime.CLOSING
         v.show(BLACK, 4)
         opened = v.now
         v.fade(BLACK, legal, 0.5)
@@ -220,7 +290,7 @@ class Loads(unittest.TestCase):
         end = v.now
         v.wipe(scene(), BLACK, 2.0, first=0.16)
         game, title = v.loads()
-        self.assertEqual((game.kind, game.use, len(game.notes)), ("closed game", True, 1))
+        self.assertEqual((game.kind, game.use, game.notes), ("closed game", True, []))
         self.assertAlmostEqual(game.start, closed, delta=0.05)
         self.assertAlmostEqual(game.end, opened, delta=0.07)
         self.near(title, "title", fades, end, 0.05)
@@ -265,7 +335,7 @@ class Recordings(unittest.TestCase):
 
     def test_loads(self):
         recordings = sorted((Path(__file__).parent / "recordings").glob("*.mp4"))
-        self.assertEqual(len(recordings), 4)
+        self.assertEqual(len(recordings), 6)
         for path in recordings:
             with self.subTest(path.stem):
                 fps = retime.probe(str(path))[2]
@@ -284,11 +354,52 @@ class Recordings(unittest.TestCase):
                     total += near[0].length - (b - a)
                 self.assertLess(abs(total), 0.12)
                 start = float(lines[0][0])  # New Game, where the run starts
-                stray = [l for l in found if l.start > start and not any(l.start < b + 1.1 and l.end > a for a, b in hidden)]
+                stray = [l for l in found if l.start > start and l.length > 0.04 and not any(l.start < b + 1.1 and l.end > a for a, b in hidden)]
                 self.assertEqual(stray, [])
 
 
 class Lists(unittest.TestCase):
+    def test_missing_texts(self):
+        """The first chapter after a menu has little left to load, the others as much as usual in this run."""
+        Load, loads = retime.Load, []
+        for t in (100, 200, 300):
+            loads += [Load(t, t + 4, "before crawl"), Load(t + 6, t + 6.1, "after crawl")]
+        loads = [Load(0, 2, "New Game"), *loads, Load(500, 502, "Diner"), Load(510, 510.2, "before crawl"), Load(900, 900.1, "room")]
+        self.assertEqual(retime.unseen(loads, 4), [])
+        first, second = sorted(retime.unseen(loads, 6), key=lambda l: l.start)
+        self.assertEqual((first.kind, round(first.length, 3)), ("not seen", 0.2))
+        self.assertEqual((second.kind, round(second.length, 3)), ("not seen", 4.1))
+        self.assertTrue(510 < second.start < 900)
+        self.assertEqual(retime.unseen(loads, 9), [])  # too many: this isn't the category
+
+    def test_margin(self):
+        loads = [retime.Load(0, 1, "closed game"), retime.Load(2, 2.1, "room"), retime.Load(3, 9, "title", [], False)]
+        self.assertAlmostEqual(retime.margin(loads, 60), 0.5, places=2)
+        rooms = [retime.Load(t, t + 0.1, "room") for t in range(100)]
+        self.assertAlmostEqual(retime.margin(rooms, 60), 0.4)
+        self.assertAlmostEqual(retime.margin(rooms, 60, 110), 1.08, places=2)  # ten were not found
+
+    @unittest.skipUnless(shutil.which("ffmpeg"), "needs ffmpeg")
+    def test_batch(self):
+        """Failures don't stop the others, and a second go only does what is left."""
+        with tempfile.TemporaryDirectory() as d:
+            folder = Path(__file__).parent / "recordings"
+            good = sorted(folder.glob("*.mp4"))[0]
+            jobs = Path(d) / "runs.csv"
+            jobs.write_text(f"run,video,rta\na,{good},20\nb,{d}/none.mp4,20\n")
+            a = argparse.Namespace(jobs=2, limit=2, browser=None)
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertTrue(retime.batch(jobs, f"{d}/out", a))
+            summary = Path(d) / "out/summary.csv"
+            rows = {r["run"]: r for r in csv.DictReader(io.StringIO(summary.read_text()))}
+            self.assertTrue(rows["b"]["verdict"].startswith("failed"))
+            self.assertTrue(rows["a"]["without loads"] and rows["a"]["margin"])
+            self.assertFalse(list((Path(d) / "out").glob(".video-*")))
+            summary.write_text(summary.read_text().replace(rows["a"]["loads"], "123"))
+            with contextlib.redirect_stdout(io.StringIO()):
+                retime.batch(jobs, f"{d}/out", a)
+            self.assertIn("a,0:00:20.000,123,", summary.read_text())
+
     def test_edited_csv(self):
         with tempfile.TemporaryDirectory() as d:
             path = Path(d) / "loads.csv"
