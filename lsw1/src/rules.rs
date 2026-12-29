@@ -21,9 +21,14 @@ pub(crate) struct Settings {
     /// For full runs: Any%, All Minikits, 100% and NG+. Loading a save doesn't start it.
     #[default = true]
     pub(crate) newgame: bool,
+    /// When START is pressed on the intro text
+    ///
+    /// For single levels and Episode RTA.
+    #[default = false]
+    pub(crate) introtext: bool,
     /// When a level is entered from the Diner
     ///
-    /// For Free Play and single levels. Starts as the picture wipes to the level.
+    /// For full Free Play runs. Starts as the picture wipes to the level.
     #[default = false]
     pub(crate) freeplay: bool,
     /// When the podrace starts after its intro
@@ -35,6 +40,11 @@ pub(crate) struct Settings {
 
     /// Split (the end of every chapter always does)
     _split: Title,
+    /// When a chapter's outro ends, not when it starts
+    ///
+    /// For single Story levels. The final hits below then don't split.
+    #[default = false]
+    pub(crate) outroend: bool,
     /// On every room of the Any% route
     ///
     /// Each room splits once per visit to its chapter. Laps 2 and 3 of the podrace count as rooms.
@@ -94,11 +104,16 @@ pub(crate) struct State {
     pub(crate) scene: u32,
     /// Its index in the game's list of cutscenes, -1 for none.
     pub(crate) cutscene: i32,
+    /// The seconds left of the fade out of a chapter's intro text. Stays at 1 until START is
+    /// pressed.
+    pub(crate) intro_text: f32,
 }
 
 /// The Diner and the title screen in the level table.
 pub(crate) const DINER: i32 = 123;
 const TITLE: i32 = 124;
+/// How many seconds a chapter's intro text takes to fade out.
+const INTRO_TEXT_FADE: f32 = 1.0;
 /// The podrace's intro, and the first part of its track.
 const PODRACE_INTRO: core::ops::RangeInclusive<i32> = PODRACE..=26;
 const PODRACE_TRACK: i32 = 27;
@@ -158,8 +173,9 @@ fn chapter_of(level: i32) -> Option<i32> {
 /// Whether requesting this level means its chapter's level has ended: it is the chapter's
 /// status level, or an outro level that only leads there. The game requests one when a
 /// chapter's last level ends, in Story and Free Play, with or without Nocuts Noships.
-fn ends_chapter(request: i32) -> bool {
-    OUTROS.contains(&request) || CHAPTERS.iter().any(|&(_, status)| status == request)
+fn ends_chapter(request: i32, outro_end: bool) -> bool {
+    (!outro_end && OUTROS.contains(&request))
+        || CHAPTERS.iter().any(|&(_, status)| status == request)
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -389,8 +405,12 @@ impl Engine {
         // Later laps come from the other parts of the track.
         let race_started =
             from.is_some_and(|from| PODRACE_INTRO.contains(&from)) && cur.level == PODRACE_TRACK;
-        let start =
-            (s.newgame && new_game) || (s.freeplay && entered) || (s.rushstart && race_started);
+        // START is pressed on a chapter's intro text.
+        let text_left = old.intro_text == INTRO_TEXT_FADE && cur.intro_text < INTRO_TEXT_FADE;
+        let start = (s.newgame && new_game)
+            || (s.introtext && text_left)
+            || (s.freeplay && entered)
+            || (s.rushstart && race_started);
         let reset = if s.ngplus {
             new_game
         } else {
@@ -427,7 +447,7 @@ impl Engine {
     }
 
     fn split(&mut self, s: &Settings, old: &State, cur: &State) -> bool {
-        let ending = cur.request != old.request && ends_chapter(cur.request);
+        let ending = cur.request != old.request && ends_chapter(cur.request, s.outroend);
         if ending && self.end(chapter_of(cur.request)) {
             return true;
         }
@@ -442,7 +462,7 @@ impl Engine {
         ]
         .iter()
         .any(|(on, scenes)| *on && scenes.contains(&cur.cutscene));
-        if final_hit && scene_started(old, cur) && self.end(chapter_of(cur.level)) {
+        if final_hit && !s.outroend && scene_started(old, cur) && self.end(chapter_of(cur.level)) {
             return true;
         }
         // The game also forgets the door when it loads the status screen, after the chapter ended.

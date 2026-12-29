@@ -16,6 +16,8 @@ fn defaults() -> Settings {
         newgame: true,
         freeplay: false,
         rushstart: false,
+        introtext: false,
+        outroend: false,
         _split: Title,
         room: false,
         ruinwarp: false,
@@ -35,6 +37,8 @@ fn set(s: &mut Settings, id: &str, on: bool) {
         "newgame" => &mut s.newgame,
         "freeplay" => &mut s.freeplay,
         "rushstart" => &mut s.rushstart,
+        "introtext" => &mut s.introtext,
+        "outroend" => &mut s.outroend,
         "room" => &mut s.room,
         "ruinwarp" => &mut s.ruinwarp,
         "maul" => &mut s.maul,
@@ -66,6 +70,7 @@ impl Memory {
             ("door", ""),
             ("scene", "none"),
             ("playing", "0"),
+            ("text", "0"),
         ] {
             memory.set(key, value);
         }
@@ -113,6 +118,7 @@ impl Memory {
                 self.word(v.scene + 4, scene);
                 self.word(scene + 8, v.cutscenes + int() * 0x40);
             }
+            "text" => self.word(v.intro_text, value.parse::<f32>().unwrap().to_bits()),
             _ => panic!("{key}"),
         }
     }
@@ -267,7 +273,7 @@ fn settings_match_the_asl() {
         }
     }
     assert_eq!(rust, asl);
-    assert_eq!(rust.len(), 15);
+    assert_eq!(rust.len(), 17);
 }
 
 #[test]
@@ -332,6 +338,7 @@ fn addresses_match_the_asl() {
             ("scene", v.scene),
             ("cutscenes", v.cutscenes),
             ("levels", v.levels),
+            ("introtext", v.intro_text),
         ] {
             let entry = format!("{{ \"{key}\", 0x{address:X} }}");
             assert!(table.contains(&entry), "{name} {entry}");

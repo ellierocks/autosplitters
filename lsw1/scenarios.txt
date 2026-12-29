@@ -4,7 +4,8 @@
 # running. "+id" and "-id" switch settings, "run" starts the timer by hand and "stop" resets it.
 # Every other line changes what the game has in memory and holds it for some seconds. The action
 # after => must come at once and only once; without one, nothing may happen. `scene` is the index of
-# the cutscene that started, `playing` whether it still plays.
+# the cutscene that started, `playing` whether it still plays, `text` the fade of
+# the intro text.
 
 == New Game starts, and holding its request doesn't start again
 1 request=123 => start
@@ -79,6 +80,24 @@ run
 1 level=9
 5 request=-1
 
+== single levels start when START is pressed on the intro text
++introtext
+-newgame
+5 level=123
+1 request=0
+0.2 level=0
+9 text=1
+0.02 text=0.98 => start
+0.5 text=0.5
+1 text=0
+5 request=-1
+
+== the intro text doesn't start other runs
+-newgame
+5 level=0 text=1
+1 text=0.98
+1 text=0
+
 == Rush runs start at the wipe from the podrace's intro to its track
 +rushstart
 -newgame
@@ -124,6 +143,24 @@ run
 5 level=6 request=-1
 1 request=123
 9 level=123 request=-1
+
+== a single Story level splits when its outro ends
++outroend
+run
+5 level=58
+1 request=59
+5 level=59 request=-1
+1 request=60
+5 level=60 request=-1
+1 request=61 => split
+5 level=61 request=-1
+
+== Darth Maul as a single Story level ignores the final hit
++outroend
+run
+9 level=49 door=door_8
+9 scene=37 playing=1
+1 playing=0 request=50 => split
 
 == a chapter without an outro splits at its status screen
 run

@@ -13,6 +13,7 @@ What the splitter reads in each version, and the evidence for it. The rules in [
 | Pointer to that cutscene | `0x8040AFB0` | `0x32DCA6C` | `0x32A02EC` |
 | Cutscene list, 96 entries of `0x40` bytes | `0x801DF4E0` | `0x7687A0` | `0x7697A0` |
 | Level table, entries of `0xA8` bytes | `0x801D68E0` | `0x76C0E8` | `0x76D0D8` |
+| Fade of the intro text, float | `0x8040A654` | `0x79ABF8` | `0x798EB8` |
 
 GameCube memory is big-endian. The emulators hold it as a 32 MiB mapping, and the addresses are offsets into it plus
 `0x80000000`. The PC exes have no relocations and always load at
@@ -53,6 +54,10 @@ are for the Japanese exe unless they say otherwise.
   every frame (`0x41CDE0`), which the one second filter hides.
 - **The podrace's levels** are 23 to 26 for its intro, then 27, 28 and 29 for its track, which repeat every lap. A
   Rush run starts when 27 is entered from the intro.
+- **The intro text** (GameCube `0x800CA4AC`, Japanese `0x45378B`, patch 2 `0x45380B`) sets its fade to 1 second and
+  counts it down from the frame START is pressed, or after 25 seconds.
+- **An outro's end** is the request for the status screen, which each outro level's file names as its next level
+  (`other_level`). `maul_f.txt`, `gunship_b.txt` and `vader_c.txt` do the same.
 - **Final hits:** the code that handles each boss's death queues these cutscenes. In Free Play it skips them and
   requests the status screen.
 
