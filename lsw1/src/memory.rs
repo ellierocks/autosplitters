@@ -37,6 +37,8 @@ pub(crate) struct Loads {
     pub(crate) steps: u32,
     pub(crate) world: u32,
     pub(crate) text_loaded: u32,
+    pub(crate) next_room: u32,
+    pub(crate) door_waits: u32,
 }
 
 pub(crate) const GAMECUBE: Version = Version {
@@ -70,6 +72,8 @@ pub(crate) const PATCH_2: Version = Version {
         steps: 0x32D8AB4,
         world: 0x77220C,
         text_loaded: 0x7721F0,
+        next_room: 0x32D2350,
+        door_waits: 0x32D21E8,
     }),
 };
 pub(crate) const JAPANESE: Version = Version {
@@ -90,6 +94,8 @@ pub(crate) const JAPANESE: Version = Version {
         steps: 0x329C334,
         world: 0x7731FC,
         text_loaded: 0x7731E0,
+        next_room: 0x3295BD0,
+        door_waits: 0x3295A68,
     }),
 };
 
@@ -156,6 +162,7 @@ impl Version {
                 stepped: word(loads.steps)? != 0,
                 boot_screens: word(loads.world)? == 0,
                 text_loaded: word(loads.text_loaded)? != 0,
+                frozen: word(loads.door_waits)? != 0 && word(loads.next_room)? as i32 != -1,
             }),
             None => None,
         };

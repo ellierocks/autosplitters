@@ -80,6 +80,8 @@ impl Memory {
             ("steps", "1000"),
             ("world", "1"),
             ("textloaded", "1"),
+            ("nextroom", "-1"),
+            ("doorwaits", "0"),
         ] {
             memory.set(key, value);
         }
@@ -129,7 +131,8 @@ impl Memory {
             }
             "text" => self.word(v.intro_text, value.parse::<f32>().unwrap().to_bits()),
             "unbought" => self.sell_all_but(int()),
-            "restart" | "fade" | "starting" | "steps" | "world" | "textloaded" => {
+            "restart" | "fade" | "starting" | "steps" | "world" | "textloaded" | "nextroom"
+            | "doorwaits" => {
                 let Some(loads) = &v.loads else { return };
                 match key {
                     "restart" => self.word(loads.restart, int()),
@@ -137,6 +140,8 @@ impl Memory {
                     "starting" => self.word(loads.starting, int()),
                     "steps" => self.word(loads.steps, int()),
                     "world" => self.word(loads.world, int()),
+                    "nextroom" => self.word(loads.next_room, int()),
+                    "doorwaits" => self.word(loads.door_waits, int()),
                     _ => self.word(loads.text_loaded, int()),
                 }
             }
@@ -414,6 +419,8 @@ fn addresses_match_the_asl() {
                 ("steps", loads.steps),
                 ("world", loads.world),
                 ("textloaded", loads.text_loaded),
+                ("nextroom", loads.next_room),
+                ("doorwaits", loads.door_waits),
             ]
         });
         for (key, address) in [

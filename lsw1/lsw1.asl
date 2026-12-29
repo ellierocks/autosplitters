@@ -57,6 +57,7 @@ startup {
     // The rest tells when a PC game loads. restart: the level is to start over, -1 for no. fade: 1 once the
     // picture has faded out. starting: whether the level is being prepared. steps: how many steps it has
     // had. world: 0 while the legal screens are up. textloaded: whether START can end the intro text.
+    // nextroom: the room loading behind the current one, -1 for none. doorwaits: whether a door waits for it.
     vars.GameCube = new Dictionary<string, uint> {
         { "level", 0x804093AC }, { "saveslot", 0x80408234 }, { "door", 0x801DC964 },
         { "scene", 0x8040AFAC }, { "cutscenes", 0x801DF4E0 },
@@ -70,6 +71,7 @@ startup {
         { "bought", 0x32D8A60 },
         { "restart", 0x76A028 }, { "fade", 0x7722E0 }, { "starting", 0x32D85C0 },
         { "steps", 0x32D8AB4 }, { "world", 0x77220C }, { "textloaded", 0x7721F0 },
+        { "nextroom", 0x32D2350 }, { "doorwaits", 0x32D21E8 },
     };
     vars.Japanese = new Dictionary<string, uint> {
         { "level", 0x772434 }, { "saveslot", 0x77BE74 }, { "door", 0x7993A0 },
@@ -78,7 +80,12 @@ startup {
         { "bought", 0x329C2E0 },
         { "restart", 0x76B028 }, { "fade", 0x7732D0 }, { "starting", 0x329BE40 },
         { "steps", 0x329C334 }, { "world", 0x7731FC }, { "textloaded", 0x7731E0 },
+        { "nextroom", 0x3295BD0 }, { "doorwaits", 0x3295A68 },
     };
+
+    // How many milliseconds closing a PC game can stop Game Time for. Without a limit it would be a break
+    // that isn't timed.
+    vars.MaxRestart = 10000;
 
     // Whether this version is the one running: its level table has the Diner's path.
     vars.IsVersion = (Func<Process, Dictionary<string, uint>, bool>)((process, version) => {
@@ -244,6 +251,7 @@ startup {
 }
 
 init {
+    vars.Closed = null;
     vars.Version = null;
     vars.Mem1 = IntPtr.Zero;
     vars.NextScan = 0L;
@@ -288,19 +296,21 @@ update {
     byte[] fade = gamecube ? null : word(at["fade"]);
     byte[] door = read(at["door"], 16);
     byte[] level = word(at["level"]), request = word(at["level"] + 4), saveslot = word(at["saveslot"]);
-    byte[] restart = null, starting = null, steps = null, world = null, textloaded = null;
+    byte[] restart = null, starting = null, steps = null, world = null, textloaded = null, nextroom = null, doorwaits = null;
     if (!gamecube) {
         restart = word(at["restart"]);
         starting = word(at["starting"]);
         steps = word(at["steps"]);
         world = word(at["world"]);
         textloaded = word(at["textloaded"]);
+        doorwaits = word(at["doorwaits"]);
+        nextroom = word(at["nextroom"]);
     }
     byte[] sceneplaying = word(at["scene"]), scene = word(at["scene"] + 4), introtext = word(at["introtext"]);
     byte[] bought = read(at["bought"], 18);
     if (level == null || request == null || saveslot == null || sceneplaying == null || scene == null
         || introtext == null || bought == null || door == null || (!gamecube && (fade == null || restart == null
-        || starting == null || steps == null || world == null || textloaded == null))) {
+        || starting == null || steps == null || world == null || textloaded == null || nextroom == null || doorwaits == null))) {
         // Emulation stopped: look for the game again.
         if (!gamecube || !vars.IsMem1(game, mem1)) {
             vars.Version = null;
@@ -320,7 +330,8 @@ update {
     current.introtext = BitConverter.ToSingle(introtext, 0);
     // Whether a PC game loads. Its main loop loads a level, prepares it, then steps it a frame at a time
     // until there is a request or a restart and the picture has faded out, so it loads whenever it isn't
-    // stepping. Two waits inside that aren't loads: the intro text once START can end it, and the
+    // stepping. It also loads while a door waits for the room behind it, which stops the game and the
+    // fade out with it. Two waits inside that aren't loads: the intro text once START can end it, and the
     // screens when the game starts.
     current.loading = false;
     if (!gamecube) {
@@ -328,7 +339,8 @@ update {
         bool leaving = (current.request != -1 || BitConverter.ToInt32(restart, 0) != -1) && BitConverter.ToSingle(fade, 0) >= 1f;
         bool textwaits = current.introtext == 1f && BitConverter.ToInt32(textloaded, 0) != 0;
         bool booting = current.level == 124 && !stepped && BitConverter.ToInt32(world, 0) == 0;
-        current.loading = (leaving || BitConverter.ToInt32(starting, 0) != 0 || !stepped) && !textwaits && !booting;
+        bool frozen = BitConverter.ToInt32(doorwaits, 0) != 0 && BitConverter.ToInt32(nextroom, 0) != -1;
+        current.loading = (frozen || leaving || BitConverter.ToInt32(starting, 0) != 0 || !stepped) && !textwaits && !booting;
     }
     // Whether everything in the Diner's shop has been bought. Its first five hints are free, and never
     // count as bought.
@@ -413,7 +425,17 @@ isLoading {
 
 exit {
     // Closing a PC game and starting it again is a load, until its first screen.
-    if (vars.Version != null && vars.Mem1 == IntPtr.Zero) timer.IsGameTimePaused = true;
+    // Pausing before the timer starts would lose its start offset.
+    bool active = timer.CurrentPhase == TimerPhase.Running || timer.CurrentPhase == TimerPhase.Paused;
+    if (active && vars.Version != null && vars.Mem1 == IntPtr.Zero) {
+        timer.IsGameTimePaused = true;
+        // LiveSplit doesn't run the script while the game is closed. The init block clears vars.Closed.
+        var closed = new object();
+        vars.Closed = closed;
+        vars.RestartTimer = new System.Threading.Timer((System.Threading.TimerCallback)(s => {
+            if (object.ReferenceEquals(vars.Closed, closed)) timer.IsGameTimePaused = false;
+        }), null, (int)vars.MaxRestart, System.Threading.Timeout.Infinite);
+    }
 }
 
 start {

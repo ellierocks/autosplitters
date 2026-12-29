@@ -21,6 +21,8 @@ What the splitter reads in each version, and the evidence for it. The rules in [
 | Steps the level has had, int32 | | `0x32D8AB4` | `0x329C334` |
 | Pointer to the level, 0 during the legal screens | | `0x77220C` | `0x7731FC` |
 | Level behind the intro text has loaded, int32 | | `0x7721F0` | `0x7731E0` |
+| Room loading behind the current one, int32, -1 for none | | `0x32D2350` | `0x3295BD0` |
+| A door waits for that room, int32 | | `0x32D21E8` | `0x3295A68` |
 
 GameCube memory is big-endian. The emulators hold it as a 32 MiB mapping, and the addresses are offsets into it plus
 `0x80000000`. The PC exes have no relocations and always load at
@@ -80,6 +82,11 @@ are for the Japanese exe unless they say otherwise.
   the step count to 0 (`0x458537`), then steps the level once a frame (`0x458984`). It leaves that for the next load
   only when there is a request or a restart and the fade out is at 1 (`0x4586F0` to `0x458743`, patch 2 `0x4587C0`).
   The count rises just before the first frame of the wipe is shown.
+- **Doors that wait:** the game loads the next room behind the current one (`0x451C43`). Going through a door before
+  that is done (`0x4512F4`) skips the whole step of the level (`0x458840` to `0x458852`), and so the fade out, which is
+  the last thing in it (`0x45793D`). When a level ends otherwise, the picture freezes too (`0x455D65`, patch 2
+  `0x455DE5`), but the fade out goes on, so only what is left of the load after it is removed.
+- **Losing focus** skips drawing (`0x458895`, `0x4588D8`), but not the steps, so it doesn't make a load longer.
 - **The intro text's load** (`0x4536E0`): the level loads behind the text. The flag is cleared as that
   starts (`0x4536CF`) and set when it is done (`0x453635`, `0x453657`). START only counts from then on (`0x45385F`).
 - **The legal screens** (`0x48E8E0`) set the level pointer to 0 before the first one fades in (`0x48E96F`, patch 2
