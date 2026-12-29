@@ -96,8 +96,8 @@ The game tells when it loads: it either steps a level frame by frame, or it does
 | Picture frozen at a door, because the room behind it hasn't loaded yet | stops |
 | Starting a room over | the same as going to another one |
 | Intro text, until START can end it | stops |
-| Intro text, from then until START is pressed or it runs out | runs |
-| Intro text, after that until the level starts | stops |
+| Intro text, from then until it has faded out, 1 second after START or when it runs out | runs |
+| Black screen between the intro text and the level | stops |
 | Closing the game and starting it again, until the first legal screen starts to fade in | stops, for 10 seconds at most |
 | Legal screens and "A long time ago" | runs |
 | Black screen between them and the title screen | stops |

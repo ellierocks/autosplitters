@@ -530,14 +530,14 @@ run
 2 level=1 fade=1
 playing
 
-== waiting for START on the intro text counts once the level has loaded
+== the intro text counts from when the level has loaded until it has faded out
 run
 1 level=0 text=1 textloaded=0 steps=0
 loading
 10 textloaded=1
 playing
 0.5 text=0.5
-loading
+playing
 0.5 text=0
 loading
 1 steps=1

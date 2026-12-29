@@ -331,16 +331,16 @@ update {
     // Whether a PC game loads. Its main loop loads a level, prepares it, then steps it a frame at a time
     // until there is a request or a restart and the picture has faded out, so it loads whenever it isn't
     // stepping. It also loads while a door waits for the room behind it, which stops the game and the
-    // fade out with it. Two waits inside that aren't loads: the intro text once START can end it, and the
-    // screens when the game starts.
+    // fade out with it. Two waits inside that aren't loads: the intro text from when START can end it
+    // until it has faded out, and the screens when the game starts.
     current.loading = false;
     if (!gamecube) {
         bool stepped = BitConverter.ToInt32(steps, 0) != 0;
         bool leaving = (current.request != -1 || BitConverter.ToInt32(restart, 0) != -1) && BitConverter.ToSingle(fade, 0) >= 1f;
-        bool textwaits = current.introtext == 1f && BitConverter.ToInt32(textloaded, 0) != 0;
+        bool textshown = current.introtext > 0f && BitConverter.ToInt32(textloaded, 0) != 0;
         bool booting = current.level == 124 && !stepped && BitConverter.ToInt32(world, 0) == 0;
         bool frozen = BitConverter.ToInt32(doorwaits, 0) != 0 && BitConverter.ToInt32(nextroom, 0) != -1;
-        current.loading = (frozen || leaving || BitConverter.ToInt32(starting, 0) != 0 || !stepped) && !textwaits && !booting;
+        current.loading = (frozen || leaving || BitConverter.ToInt32(starting, 0) != 0 || !stepped) && !textshown && !booting;
     }
     // Whether everything in the Diner's shop has been bought. Its first five hints are free, and never
     // count as bought.
