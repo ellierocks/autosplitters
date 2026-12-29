@@ -100,7 +100,7 @@ public static class Program
             for (long at = 0; version.GameCube && at < 0x200000; at += 1) game.Memory[0x10000 + at] = 0;
             Word(version.At["levels"] + 123 * 0xA8 + 8, version.GameCube ? 0x80700000 : 0x700000);
             Write(version.GameCube ? 0x80700000 : 0x700000, Encoding.ASCII.GetBytes("Map\\Map_E\0"));
-            foreach (var word in "level=124 request=-1 slot=-1 door= scene=none playing=0 text=0".Split(' ')) Set(word);
+            foreach (var word in "level=124 request=-1 slot=-1 door= scene=none playing=0 text=0 unbought=49".Split(' ')) Set(word);
             Script.startup(null, null, vars, null, Settings, ref rate);
             Script.init(current, current, vars, game, Settings, ref rate);
             if (rate != 60) throw new Exception("refresh rate " + rate);
@@ -141,6 +141,18 @@ public static class Program
                     if (value == "none") { Word(version.At["scene"] + 4, 0); break; }
                     Word(version.At["scene"] + 4, heap + number() * 0x18);
                     Word(heap + number() * 0x18 + 8, version.At["cutscenes"] + number() * 0x40);
+                    break;
+                case "unbought":
+                    // Everything in the shop is bought except the last few, in its order: hints, characters, extras.
+                    var items = Enumerable.Range(5, 8).Concat(Enumerable.Range(64, 31)).Concat(Enumerable.Range(128, 10));
+                    var bits = new ulong[3];
+                    foreach (int item in items.Take(49 - (int)number())) bits[item / 64] |= 1UL << item % 64;
+                    for (uint i = 0; i < 3; i++)
+                    {
+                        var bytes = i < 2 ? BitConverter.GetBytes(bits[i]) : BitConverter.GetBytes((ushort)bits[i]);
+                        if (version.GameCube) Array.Reverse(bytes);
+                        Write(version.At["bought"] + i * 8, bytes);
+                    }
                     break;
                 default: throw new Exception(word);
             }

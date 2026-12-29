@@ -22,6 +22,9 @@ pub(crate) struct Version {
     pub(crate) levels: u32,
     /// The seconds left of the fade out of a chapter's intro text.
     pub(crate) intro_text: u32,
+    /// What has been bought in the shop, one bit for each item: 64 for the hints, 64 for the
+    /// characters and 16 for the extras.
+    pub(crate) bought: u32,
 }
 
 pub(crate) const GAMECUBE: Version = Version {
@@ -34,6 +37,7 @@ pub(crate) const GAMECUBE: Version = Version {
     cutscenes: 0x801DF4E0,
     levels: 0x801D68E0,
     intro_text: 0x8040A654,
+    bought: 0x803E0458,
 };
 pub(crate) const PATCH_2: Version = Version {
     name: "LEGO Star Wars (PC, patch 2)",
@@ -45,6 +49,7 @@ pub(crate) const PATCH_2: Version = Version {
     cutscenes: 0x7687A0,
     levels: 0x76C0E8,
     intro_text: 0x79ABF8,
+    bought: 0x32D8A60,
 };
 pub(crate) const JAPANESE: Version = Version {
     name: "LEGO Star Wars (PC, Japanese)",
@@ -56,11 +61,16 @@ pub(crate) const JAPANESE: Version = Version {
     cutscenes: 0x7697A0,
     levels: 0x76D0D8,
     intro_text: 0x798EB8,
+    bought: 0x329C2E0,
 };
 
 const CUTSCENE_COUNT: u32 = 96;
 const CUTSCENE_SIZE: u32 = 0x40;
 const LEVEL_SIZE: u32 = 0xA8;
+/// Everything the shop sells. Its first five hints are free, and never count as bought.
+pub(crate) const HINTS: u64 = 0x1FE0;
+pub(crate) const CHARACTERS: u64 = 0x7FFF_FFFF;
+pub(crate) const EXTRAS: u16 = 0x3FF;
 /// The Diner's path in the level table, which no other build has at the same address.
 const DINER_PATH: &[u8; 10] = b"Map\\Map_E\0";
 
@@ -121,7 +131,26 @@ impl Version {
             scene,
             cutscene: cutscene().unwrap_or(-1),
             intro_text: f32::from_bits(word(self.intro_text)?),
+            shop_empty: self.shop_empty(read)?,
         })
+    }
+
+    fn shop_empty(&self, read: impl Fn(u32, &mut [u8]) -> Option<()>) -> Option<bool> {
+        let mut bought = [0; 18];
+        read(self.bought, &mut bought)?;
+        let has = |at: usize, items: u64| {
+            // As one number, whichever end it starts from.
+            let bytes = bought[at..].iter().take(8);
+            let bits = if self.big_endian {
+                bytes.fold(0, |bits, &byte| bits << 8 | u64::from(byte))
+            } else {
+                bytes
+                    .rev()
+                    .fold(0, |bits, &byte| bits << 8 | u64::from(byte))
+            };
+            bits & items == items
+        };
+        Some(has(0, HINTS) && has(8, CHARACTERS) && has(16, EXTRAS.into()))
     }
 
     fn word(&self, bytes: [u8; 4]) -> u32 {

@@ -27,20 +27,21 @@ startup {
     settings.Add("rushstart", false, "When the podrace starts after its intro", "start_options");
     settings.SetToolTip("rushstart", "For Minikit Rush and True Jedi Rush, in Replay Story. Starts as the picture wipes to the track.");
 
-    settings.Add("split_options", true, "Split (the end of every chapter always does)");
-    settings.Add("outroend", false, "When a chapter's outro ends, not when it starts", "split_options");
-    settings.SetToolTip("outroend", "For single Story levels. The final hits below then don't split.");
+    settings.Add("split_options", true, "Split (every chapter always does, as it goes to its status screen)");
     settings.Add("room", false, "On every room of the Any% route", "split_options");
     settings.SetToolTip("room", "Each room splits once per visit to its chapter. Laps 2 and 3 of the podrace count as rooms.");
     settings.Add("ruinwarp", false, "On the Ruin wrong warps to the endings (NG+)", "split_options");
     settings.SetToolTip("ruinwarp", "The wrong warps from Ruin of the Jedi to the Episode I and II endings.");
 
-    settings.Add("end_options", true, "Split on the final hit");
-    settings.Add("maul", true, "Darth Maul (Any%)", "end_options");
-    settings.SetToolTip("maul", "Tick the chapter your run ends on. A chapter still splits only once.");
-    settings.Add("vader", false, "Darth Vader (All Minikits)", "end_options");
-    settings.Add("anh", false, "A New Hope (All Levels, 100%)", "end_options");
-    settings.Add("rushend", false, "Gunship Cavalry (Minikit Rush, True Jedi Rush)", "end_options");
+    settings.Add("end_options", true, "End the run on");
+    settings.Add("maul", true, "Darth Maul's outro (Any%)", "end_options");
+    settings.SetToolTip("maul", "Tick what your run ends on. An outro then splits as it starts, when you lose control, and not again at the status screen.");
+    settings.Add("dooku", false, "Count Dooku's outro (NoCut + NoShips)", "end_options");
+    settings.Add("vader", false, "Darth Vader's outro (All Minikits)", "end_options");
+    settings.Add("anh", false, "A New Hope's outro (All Levels, 100% NSR)", "end_options");
+    settings.Add("rushend", false, "Gunship Cavalry's outro (Minikit Rush, True Jedi Rush)", "end_options");
+    settings.Add("shop", false, "The last purchase in the shop (100%)", "end_options");
+    settings.SetToolTip("shop", "Splits when every hint, character and extra that costs studs has been bought.");
 
     settings.Add("reset_options", true, "Reset the timer");
     settings.Add("resetonmenu", true, "When returning to the title screen", "reset_options");
@@ -50,21 +51,26 @@ startup {
     // Where each version keeps what the rules read.
     // level: the loaded level, then the requested one. scene: whether a cutscene is playing, then a
     // pointer to it. cutscenes: the list of all cutscenes. levels: the level table. introtext: the seconds left
-    // of the fade out of a chapter's intro text. It stays at 1 until START is pressed.
+    // of the fade out of a chapter's intro text. It stays at 1 until START is pressed. bought: what has
+    // been bought in the shop, one bit for each item: 64 for the hints, 64 for the characters and 16
+    // for the extras.
     vars.GameCube = new Dictionary<string, uint> {
         { "level", 0x804093AC }, { "saveslot", 0x80408234 }, { "door", 0x801DC964 },
         { "scene", 0x8040AFAC }, { "cutscenes", 0x801DF4E0 },
         { "levels", 0x801D68E0 }, { "introtext", 0x8040A654 },
+        { "bought", 0x803E0458 },
     };
     vars.Patch2 = new Dictionary<string, uint> {
         { "level", 0x771444 }, { "saveslot", 0x77C244 }, { "door", 0x79B0E0 },
         { "scene", 0x32DCA68 }, { "cutscenes", 0x7687A0 },
         { "levels", 0x76C0E8 }, { "introtext", 0x79ABF8 },
+        { "bought", 0x32D8A60 },
     };
     vars.Japanese = new Dictionary<string, uint> {
         { "level", 0x772434 }, { "saveslot", 0x77BE74 }, { "door", 0x7993A0 },
         { "scene", 0x32A02E8 }, { "cutscenes", 0x7697A0 },
         { "levels", 0x76D0D8 }, { "introtext", 0x798EB8 },
+        { "bought", 0x329C2E0 },
     };
 
     // Whether this version is the one running: its level table has the Diner's path.
@@ -175,15 +181,15 @@ startup {
     // The podrace lap door: its first two crossings split, the third rolls into the outro.
     vars.PodraceLapSplits = 2;
 
-    // A chapter's level ends when the game requests its status level (each chapter's
-    // last level above) or an outro level that only leads there. The player loses control then.
+    // Story's outro levels, which lead only to their chapter's status screen. Dooku's is 82.
     vars.Outros = new HashSet<int> { 5, 12, 21, 30, 31, 42, 59, 60, 74, 82, 95, 96 };
-    vars.EndsChapter = (Func<int, bool, bool>)((request, outroend) => (!outroend && vars.Outros.Contains(request))
-        || chapters.Any(c => c[1] == request));
+    // Whether this is a chapter's status screen, the last of its levels above. The game requests it when
+    // the outro ends or, for a chapter without one and in Free Play, when the chapter's last level does.
+    vars.IsStatus = (Func<int, bool>)(level => chapters.Any(c => c[1] == level));
 
-    // The cutscenes that start on the final hit of a run, in the game's list of cutscenes. Darth
-    // Vader's is another one if the players are a certain pair of characters.
-    vars.FinalHits = new Dictionary<string, int[]> {
+    // The outros that are cutscenes in their chapter's last level, in the game's list of cutscenes.
+    // Darth Vader's is another one if the players are a certain pair of characters.
+    vars.OutroScenes = new Dictionary<string, int[]> {
         { "maul", new[] { 37 } }, // ep1_darthmaul_outro
         { "vader", new[] { 89, 90 } }, // ep3_darthvader_outro1, ep3_darthvader_outro2
         { "anh", new[] { 95 } }, // ep4_episode_outro
@@ -204,8 +210,20 @@ startup {
         return had;
     });
 
-    // Ends this chapter, unless it already has in this visit. Its final hit, outro and status
-    // screen can all come after each other, and only the first counts.
+    // Nocuts Noships goes from a chapter's last level to the next chapter or the Diner when the game
+    // requests the outro. The outro and the status screen never load, nor do the vehicle chapters it
+    // skips on the way, so this is where the chapter ends.
+    vars.SkippedOutro = (Func<int, int, bool>)((from, to) => {
+        if (from == to || vars.Outros.Contains(from) || vars.Outros.Contains(to)) return false;
+        long now = Stopwatch.GetTimestamp(), last;
+        foreach (int outro in vars.Outros)
+            if (lastSeen.TryGetValue("request " + outro, out last) && now - last <= Stopwatch.Frequency)
+                return vars.Ended != vars.ChapterOf(outro);
+        return false;
+    });
+
+    // Ends this chapter, unless it already has in this visit. Its outro and its status screen come
+    // after each other, and only the first that splits counts.
     vars.End = (Func<int, bool>)(chapter => {
         bool first = chapter != -1 && vars.Ended != chapter;
         vars.Ended = chapter;
@@ -256,8 +274,9 @@ update {
     byte[] door = read(at["door"], 16);
     byte[] level = word(at["level"]), request = word(at["level"] + 4), saveslot = word(at["saveslot"]);
     byte[] sceneplaying = word(at["scene"]), scene = word(at["scene"] + 4), introtext = word(at["introtext"]);
+    byte[] bought = read(at["bought"], 18);
     if (level == null || request == null || saveslot == null || sceneplaying == null || scene == null
-        || introtext == null || door == null) {
+        || introtext == null || bought == null || door == null) {
         // Emulation stopped: look for the game again.
         if (!gamecube || !vars.IsMem1(game, mem1)) {
             vars.Version = null;
@@ -275,6 +294,16 @@ update {
     // The door the player last came through.
     current.door = Encoding.ASCII.GetString(door).Split('\0')[0];
     current.introtext = BitConverter.ToSingle(introtext, 0);
+    // Whether everything in the Diner's shop has been bought. Its first five hints are free, and never
+    // count as bought.
+    if (gamecube) {
+        Array.Reverse(bought, 0, 8);
+        Array.Reverse(bought, 8, 8);
+        Array.Reverse(bought, 16, 2);
+    }
+    current.shopempty = (BitConverter.ToUInt64(bought, 0) & 0x1FE0) == 0x1FE0
+        && (BitConverter.ToUInt64(bought, 8) & 0x7FFFFFFF) == 0x7FFFFFFF
+        && (BitConverter.ToUInt16(bought, 16) & 0x3FF) == 0x3FF;
     // Which cutscene is playing or, on GameCube, started last.
     current.sceneplaying = BitConverter.ToInt32(sceneplaying, 0) != 0;
     current.scene = BitConverter.ToUInt32(scene, 0);
@@ -295,6 +324,7 @@ update {
         old.sceneplaying = current.sceneplaying;
         old.scene = current.scene;
     }
+    if (vars.Had("shopempty " + current.shopempty)) old.shopempty = current.shopempty;
     if (!vars.HasSample) {
         vars.HasSample = true;
         vars.Taken = new HashSet<int>();
@@ -304,6 +334,7 @@ update {
         return false;
     }
 
+    current.outroskipped = vars.SkippedOutro(old.level, current.level);
     int chapter = vars.ChapterOf(current.level);
     if (vars.ChapterOf(old.level) != chapter) {
         vars.Taken.Clear();
@@ -342,8 +373,11 @@ start {
 
 split {
     int chapter = vars.ChapterOf(current.level), requested = vars.ChapterOf(current.request);
-    if (current.request != old.request && vars.EndsChapter(current.request, settings["outroend"]) && vars.End(requested))
-        return true;
+    if (current.outroskipped) return true;
+    bool ending = vars.IsStatus(current.request) || (settings["dooku"] && current.request == 82);
+    if (current.request != old.request && ending && vars.End(requested)) return true;
+
+    if (settings["shop"] && current.level == 123 && current.shopempty && !old.shopempty) return true;
 
     if (settings["room"]) {
         if (chapter == 23 && old.door != current.door && current.door == "door_B") {
@@ -367,8 +401,8 @@ split {
         }
     }
 
-    if (current.scenestarted && !settings["outroend"]) {
-        foreach (var end in (Dictionary<string, int[]>)vars.FinalHits)
+    if (current.scenestarted) {
+        foreach (var end in (Dictionary<string, int[]>)vars.OutroScenes)
             if (settings[end.Key] && end.Value.Contains((int)current.cutscene) && vars.End(chapter)) return true;
     }
 

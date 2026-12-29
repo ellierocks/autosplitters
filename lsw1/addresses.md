@@ -14,6 +14,7 @@ What the splitter reads in each version, and the evidence for it. The rules in [
 | Cutscene list, 96 entries of `0x40` bytes | `0x801DF4E0` | `0x7687A0` | `0x7697A0` |
 | Level table, entries of `0xA8` bytes | `0x801D68E0` | `0x76C0E8` | `0x76D0D8` |
 | Fade of the intro text, float | `0x8040A654` | `0x79ABF8` | `0x798EB8` |
+| What the shop has sold, 18 bytes | `0x803E0458` | `0x32D8A60` | `0x329C2E0` |
 
 GameCube memory is big-endian. The emulators hold it as a 32 MiB mapping, and the addresses are offsets into it plus
 `0x80000000`. The PC exes have no relocations and always load at
@@ -58,7 +59,15 @@ are for the Japanese exe unless they say otherwise.
   counts it down from the frame START is pressed, or after 25 seconds.
 - **An outro's end** is the request for the status screen, which each outro level's file names as its next level
   (`other_level`). `maul_f.txt`, `gunship_b.txt` and `vader_c.txt` do the same.
-- **Final hits:** the code that handles each boss's death queues these cutscenes. In Free Play it skips them and
+- **Nocuts Noships** (Podrace's 3.9) changes the level switch itself: when the requested level is an outro, a status
+  screen or a vehicle chapter, it applies the rewards and loads the next chapter or the Diner instead. The request for
+  the outro is held until then, so a chapter ends when the level changes to something else within a second of it.
+- **The shop** (`BuyShopItem`, GameCube `0x80147E3C`) sets a bit for each item bought, in the save data: 64 bits for the
+  hints, 64 for the characters, then 16 for the extras. Its 13 hints cost 0 for the first five (`0x801E18C8`, Japanese
+  `0x775890`), and only buying sets a bit. Its characters are entries 25 to 55 of the table at `0x801D53C8` (Japanese
+  `0x7693A8`, patch 2 `0x7683A8`), and it has 10 extras. The tables are the same in all three. The shop opens by
+  reading these bits (GameCube `0x801474EC`, Japanese `0x48A518` and `0x48A83F`, patch 2 `0x48A888` and `0x48ABA0`).
+- **Outro cutscenes:** the code that handles each boss's death queues these. In Free Play it skips them and
   requests the status screen.
 
 | Chapter | Cutscenes | Code |

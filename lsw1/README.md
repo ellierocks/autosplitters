@@ -29,18 +29,18 @@ The defaults are for Any%. This is what to change for the other categories on sp
 | Category | Change from the defaults |
 | --- | --- |
 | Any%, Glitchless, No OoB | nothing |
-| All Minikits | untick **Darth Maul**, tick **Darth Vader** |
-| All Levels, 100% | untick **Darth Maul**, tick **A New Hope** |
+| All Minikits | untick **Darth Maul's outro**, tick **Darth Vader's outro** |
+| All Levels, 100% NSR | untick **Darth Maul's outro**, tick **A New Hope's outro** |
+| 100% with the shop | untick **Darth Maul's outro**, tick **The last purchase in the shop** |
 | Free Play, full game | tick **When a level is entered from the Diner** |
-| Minikit Rush and True Jedi Rush, full game | tick **When the podrace starts after its intro** and **Gunship Cavalry** |
-| Episode RTA | tick **When START is pressed on the intro text**, and **Darth Vader** for Episode III |
-| Single levels in Story | tick **When START is pressed on the intro text** and **When a chapter's outro ends** |
-| Single levels in Free Play | tick **When START is pressed on the intro text** |
-| NoCut + NoShips | the same as for that category without it |
+| Minikit Rush and True Jedi Rush, full game | tick **When the podrace starts after its intro** and **Gunship Cavalry's outro** |
+| Episode RTA | tick **When START is pressed on the intro text**, and the outro of the episode's last chapter: **Darth Maul**, **Count Dooku** or **Darth Vader** |
+| Single levels | tick **When START is pressed on the intro text**, untick **Darth Maul's outro** |
+| NoCut + NoShips | the same as for that category without it. If Dooku is last, tick **Count Dooku's outro** |
 | NG+ | tick **Only when New Game is chosen**, and **On the Ruin wrong warps** if you use them |
 
-If your run ends on another chapter, tick that one's final hit instead. Split by hand when a run ends on something other
-than a chapter: a purchase in 100% with the shop, Gonk%, Glass Tube% and Crash%. Start Gonk% by hand too.
+If your run ends on another chapter, tick that one's outro instead. Split by hand when a run ends on something else:
+Gonk%, Glass Tube% and Crash%. Start Gonk% by hand too.
 
 | Setting | Default | What it does |
 | --- | --- | --- |
@@ -49,15 +49,16 @@ than a chapter: a purchase in 100% with the shop, Gonk%, Glass Tube% and Crash%.
 | When START is pressed on the intro text | off | Starts on the press, or when the text runs out |
 | When a level is entered from the Diner | off | Starts as the picture wipes to the level |
 | When the podrace starts after its intro | off | In Replay Story, starts as the picture wipes from the intro to the track |
-| **Split** | | The end of every chapter always splits |
-| When a chapter's outro ends, not when it starts | off | Splits as the outro's last picture freezes. The final hits then don't split |
+| **Split** | | Every chapter always splits, as its outro freezes and the picture starts to wipe to the status screen |
 | On every room of the Any% route | off | Each room splits once per visit to its chapter. Other routes, or going back a room, can split at the wrong time. Laps 2 and 3 of the podrace count as rooms |
 | On the Ruin wrong warps to the endings | off | The wrong warps from Ruin of the Jedi to the Episode I and II endings |
-| **Split on the final hit** | | For the chapter your run ends on. It splits as the end cutscene starts instead of after it |
-| Darth Maul | on | |
-| Darth Vader | off | |
-| A New Hope | off | |
-| Gunship Cavalry | off | |
+| **End the run on** | | For what your run ends on. An outro then splits as it starts, when you lose control, instead of when it ends |
+| Darth Maul's outro | on | |
+| Count Dooku's outro | off | |
+| Darth Vader's outro | off | |
+| A New Hope's outro | off | |
+| Gunship Cavalry's outro | off | |
+| The last purchase in the shop | off | Splits when every hint, character and extra that costs studs has been bought |
 | **Reset the timer** | | |
 | When returning to the title screen | on | |
 | Only when New Game is chosen | off | For NG+, which goes through the title screen mid-run. New Game resets and starts the next run |
@@ -66,13 +67,15 @@ Desktop LiveSplit doesn't let a script reset a finished run, so reset by hand af
 
 ## How it splits
 
-- **Chapters** split when the game asks for the chapter's outro or its status screen, which is when the player loses
-  control. Five Story chapters have no outro level, so they split at their status screen: Droid Factory, Battle over
-  Coruscant, General Grievous, Kashyyyk and Ruin of the Jedi. A chapter splits once per visit, even if its final hit
-  already split.
-- **Final hits** split when the game starts the exact cutscene that the killing blow triggers. Free Play skips those
-  cutscenes and goes straight to the status screen, so there the chapter's own split ends the run.
-- **Nocuts Noships** works. The vehicle chapters it skips don't split, so leave them out of your splits.
+- **Chapters** split when the game asks for the chapter's status screen. That is when the outro has ended and frozen and
+  the picture starts to wipe. Free Play has no outros, so there it is when you lose control. A chapter splits once per
+  visit, so not again if its outro already split.
+- **The outros under "End the run on"** split when the game starts that exact cutscene or, for Dooku, asks for the outro.
+- **The shop** has 49 items that cost studs: 8 hints, 31 characters and 10 extras. The split comes when the last one is
+  bought, whichever it is. The first five hints are free and don't count.
+- **Nocuts Noships** needs no setting. It goes straight from a chapter to the next one, without the outro and the status
+  screen, and the chapter splits as it does. The vehicle chapters it skips don't split, so leave them out of your
+  splits.
 - **Podrace co-op** works. Its rollback replays the last few frames, so a value the game already had within the last
   second doesn't count as a change.
 
@@ -82,8 +85,9 @@ These rules come from the game's own code. [addresses.md](addresses.md) lists ea
 
 Both forms pass the same [scenarios](scenarios.txt) on simulated memory of all three versions. On running games:
 
-- **GameCube and Japanese PC in Podrace:** tested in game with LiveSplit One, and it works. The Rush start and the
-  options for single levels are newer than that test.
+- **GameCube and Japanese PC in Podrace:** tested in game with LiveSplit One, and it works. The Rush start, the
+  start on the intro text, chapters splitting after their outro, the shop and Nocuts Noships skipping the status
+  screens are newer than that test.
 - **PC patch 2:** the level and save slot addresses were checked in the running game. No full run yet.
 - **Desktop LiveSplit:** `lsw1.asl` compiles for it, but hasn't had a run yet.
 
