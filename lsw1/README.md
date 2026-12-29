@@ -1,67 +1,93 @@
-# LEGO Star Wars 1 (GameCube) autosplitter
+# LEGO Star Wars: The Video Game autosplitter
 
-Two supported autosplitters for LEGO Star Wars: The Video Game on GameCube under Dolphin, kept in sync:
+One autosplitter for every version runners use:
 
-- `dolphin.asl` — the original LiveSplit ASL script, for desktop LiveSplit.
-- `src/lib.rs` — the LiveSplit One port (WebAssembly), for the OBS LiveSplit One plugin on Linux.
+- the retail PC game (patch 2)
+- the Japanese PC game (1.0), also in Podrace
+- the GameCube game, in Dolphin and Podrace
 
-Both read the same memory addresses and make the same split decisions, so a run splits identically either way. Split
-logic changes go into both.
+It comes in two forms with the same settings and the same splits:
+
+- `lsw1.asl` for desktop LiveSplit
+- `lsw1_wasm.wasm` for LiveSplit One and its OBS plugin
+
+It finds out by itself which version is running. There is nothing to choose.
 
 ## Install
 
-Open the [GitHub releases page](https://github.com/ellierocks/autosplitters/releases) and choose the newest
-`lsw1-v*` release. Under **Assets**, download the file for your LiveSplit version.
+Open the [releases page](https://github.com/ellierocks/autosplitters/releases), choose the newest `lsw1-v*`, and
+download the file for your timer from **Assets**.
 
-- **Desktop LiveSplit** uses `dolphin.asl`. Add it as a Scriptable Auto Splitter. It reads memory through LiveSplit directly
-  and supports the bundled Podrace emulators on Windows.
-- **LiveSplit One and the OBS plugin** use `lsw1_wasm.wasm`. Load it in the custom autosplitter setting. You can also
-  [build it from source](#build).
+- **Desktop LiveSplit:** add a Scriptable Auto Splitter to the layout and choose `lsw1.asl`.
+- **LiveSplit One and OBS:** load `lsw1_wasm.wasm` as a custom autosplitter. On Linux, OBS also needs
+  [permission to read the game](#linux-let-obs-read-the-games-memory).
 
 ## Settings
 
-| Setting | Default | Meaning |
+The defaults are for Any%.
+
+| Category | Change from the defaults |
+| --- | --- |
+| Any% | nothing |
+| All Minikits | untick Darth Maul, tick Darth Vader |
+| All Levels, 100% | untick Darth Maul, tick A New Hope |
+| NG+ | tick **Only when New Game is chosen**, and **On the Ruin wrong warps** if you use them |
+| Free Play, single levels | tick **When a level is entered from the Diner** |
+| Minikit Rush, True Jedi Rush | tick **When the podrace countdown ends** and **Gunship Cavalry** |
+
+| Setting | Default | What it does |
 | --- | --- | --- |
-| Start on New Game | on | Start the timer on the frame A is pressed on New Game on the title menu, as runners time it (not on loading a save or returning to the Diner). Works with Nocuts Noships, which clears the game's own new-game flag |
-| End on Darth Maul Outro (Any%) | on | Final split when the end scene starts in Maul's last room (entered by `door_8`) |
-| Split on every room (Any%) | off | Split on each room of the Any% route, once per level visit. Laid out for Any% only: other routes and categories, or going back a room, can split at the wrong time. Doors only count in their own level; rooms reached by several doors or wrong warps (Chancellor rooms 3–7, Ruin room 3, Maul room 4) and Vader's doorless rooms split when the room loads. Podrace splits on laps 2 and 3 |
-| End on Darth Vader Outro (All Minikits) | off | Final split when the end scene starts in Vader's fight room (entered by `door_fight`) |
-| End on A New Hope Outro (100% NSR) | off | Final split when the end scene starts in A New Hope's last room (entered by `door_from_room2`) |
-| NG+: reset on New Game instead of the title screen | off | For NG+, which quits to the title screen mid-run: don't reset there; choosing New Game resets and starts the next run at once (also after a finished run in the wasm; desktop LiveSplit needs a manual reset after a finished run) |
-| Split on Ruin wrong warps (NG+: to the Episode I and II Endings) | off | For NG+: splits when the door goes from `door_to_archive` straight to nothing, which only the Ruin wrong warps to the Episode I and II endings do. The warp that ends the run is the final split (timing ends when movement is taken away) |
+| **Start the timer** | | |
+| When New Game is chosen | on | Starts on the press. Loading a save doesn't start it |
+| When a level is entered from the Diner | off | Starts as the picture wipes to the level |
+| When the podrace countdown ends | off | Starts on Go |
+| **Split** | | The end of every chapter always splits |
+| On every room of the Any% route | off | Each room splits once per visit to its chapter. Other routes, or going back a room, can split at the wrong time. Laps 2 and 3 of the podrace count as rooms |
+| On the Ruin wrong warps to the endings | off | The wrong warps from Ruin of the Jedi to the Episode I and II endings |
+| **Split on the final hit** | | For the chapter your run ends on. It splits as the end cutscene starts instead of after it |
+| Darth Maul | on | |
+| Darth Vader | off | |
+| A New Hope | off | |
+| Gunship Cavalry | off | |
+| **Reset the timer** | | |
+| When returning to the title screen | on | |
+| Only when New Game is chosen | off | For NG+, which goes through the title screen mid-run. New Game resets and starts the next run |
 
-### How it splits
+Desktop LiveSplit doesn't let a script reset a finished run, so reset by hand after a finished NG+ run there.
 
-Every rule comes from the game's code (the [lsw1 decomp](https://github.com/ellierocks/lsw1-decomp)), and works
-the same in stock Dolphin and Podrace, with or without Nocuts Noships.
+## How it splits
 
-- **Chapters** split when their last level ends: the moment the game asks for the chapter's status screen, or the
-  outro level that leads to it. That is once per chapter visit, in Story and Free Play.
-- **Nocuts Noships** skips Story's status screens without loading them, but the game still asks for them, so chapters
-  split as usual. The vehicle chapters it skips (the podrace, Gunship Cavalry and Battle over Coruscant) don't split:
-  leave them out of your splits.
-- **Final splits** (the three End options) come when a cutscene with its own music starts in the final boss room,
-  read from the game's cutscene system. Nocuts Noships still starts that scene, for a frame. If that split is missed,
-  the chapter's split ends the run when its level ends.
-- **Resets** come when the title screen is requested, unless NG+ is on.
+- **Chapters** split when the game asks for the chapter's outro or its status screen. That is when the player loses
+  control, in Story and Free Play. A chapter splits once per visit, even if its final hit already split.
+- **Final hits** split when the game starts the exact cutscene that the killing blow triggers. Free Play skips those
+  cutscenes and goes straight to the status screen, so there the chapter's own split ends the run.
+- **Nocuts Noships** works. The vehicle chapters it skips don't split, so leave them out of your splits.
+- **Podrace co-op** works. Its rollback replays the last few frames, so a value the game already had within the last
+  second doesn't count as a change.
 
-Until 2026 the splitter watched a sound-set byte that only rose when a status screen loaded, and a music stream byte
-for the final splits. Nocuts Noships never loads those screens and cuts scene music, so neither worked with it.
+These rules come from the game's own code. [addresses.md](addresses.md) lists each address and why it is right.
+
+## What has been tested
+
+Both forms pass the same [scenarios](scenarios.txt) on simulated memory of all three versions. On running games:
+
+- **GameCube in Podrace:** an earlier release confirmed attaching, New Game, chapter ends, resets and co-op. This
+  version's final hits, rooms, and Free Play and podrace starts still need a run.
+- **PC patch 2:** the level, save slot and countdown addresses were checked in the running game. No full run yet.
+- **Japanese PC:** the level addresses were checked in the running game with the old splitter. No full run yet.
 
 ## Build
 
-Requires Rust with the `wasm32-unknown-unknown` target:
-
-```
+```sh
 rustup target add wasm32-unknown-unknown
 cargo build --release -p lsw1_wasm
 ```
 
 From the repo root, the output is `target/wasm32-unknown-unknown/release/lsw1_wasm.wasm`.
 
-## Linux: allow OBS to read Dolphin's memory
+## Linux: let OBS read the game's memory
 
-The splitter reads Dolphin's emulated RAM from another process. With the default `kernel.yama.ptrace_scope=1`, only a process's ancestors can do that, so the splitter will sit waiting to attach, with no error, while the settings still show.
+The splitter reads the memory of the game or emulator from another process. With the default `kernel.yama.ptrace_scope=1`, only a process's ancestors can do that, so the splitter will sit waiting to attach, with no error, while the settings still show.
 
 The plugin is a shared library loaded into OBS, so the permission has to go on the OBS binary. Capabilities on the plugin `.so` do nothing.
 
@@ -86,19 +112,3 @@ sudo sysctl kernel.yama.ptrace_scope=0
 This lasts until reboot. To keep it, put `kernel.yama.ptrace_scope = 0` in a file under `/etc/sysctl.d/`.
 
 These steps assume a native OBS install. A Flatpak sandbox needs a different approach.
-
-## Podrace co-op
-
-Podrace's rollback co-op puts the game's memory back a few frames and plays them again, up to many times a second. A
-change that a rollback replays counts once: a value the game already had within the last second is not a new change.
-
-## How it finds the game
-
-The WebAssembly autosplitter checks stock Dolphin and the bundled Podrace emulators (`podrace-emu` and
-`podrace-dolphin`, with `.exe` on Windows). It attaches when it finds a 32 MiB read/write mapping whose bytes at
-offset 0x1C hold the GameCube magic `0xC2339F3D`. Game addresses are offsets into that mapping, minus `0x80000000`.
-
-## Status
-
-Attaching, auto start, chapter ends and resets are confirmed in Podrace, alone and in co-op with rollbacks. The final
-split rules are checked against the decomp and unit tests, and need a live run to confirm.
