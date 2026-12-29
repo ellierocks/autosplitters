@@ -54,6 +54,9 @@ startup {
     // of the fade out of a chapter's intro text. It stays at 1 until START is pressed. bought: what has
     // been bought in the shop, one bit for each item: 64 for the hints, 64 for the characters and 16
     // for the extras.
+    // The rest tells when a PC game loads. restart: the level is to start over, -1 for no. fade: 1 once the
+    // picture has faded out. starting: whether the level is being prepared. steps: how many steps it has
+    // had. world: 0 while the legal screens are up. textloaded: whether START can end the intro text.
     vars.GameCube = new Dictionary<string, uint> {
         { "level", 0x804093AC }, { "saveslot", 0x80408234 }, { "door", 0x801DC964 },
         { "scene", 0x8040AFAC }, { "cutscenes", 0x801DF4E0 },
@@ -65,12 +68,16 @@ startup {
         { "scene", 0x32DCA68 }, { "cutscenes", 0x7687A0 },
         { "levels", 0x76C0E8 }, { "introtext", 0x79ABF8 },
         { "bought", 0x32D8A60 },
+        { "restart", 0x76A028 }, { "fade", 0x7722E0 }, { "starting", 0x32D85C0 },
+        { "steps", 0x32D8AB4 }, { "world", 0x77220C }, { "textloaded", 0x7721F0 },
     };
     vars.Japanese = new Dictionary<string, uint> {
         { "level", 0x772434 }, { "saveslot", 0x77BE74 }, { "door", 0x7993A0 },
         { "scene", 0x32A02E8 }, { "cutscenes", 0x7697A0 },
         { "levels", 0x76D0D8 }, { "introtext", 0x798EB8 },
         { "bought", 0x329C2E0 },
+        { "restart", 0x76B028 }, { "fade", 0x7732D0 }, { "starting", 0x329BE40 },
+        { "steps", 0x329C334 }, { "world", 0x7731FC }, { "textloaded", 0x7731E0 },
     };
 
     // Whether this version is the one running: its level table has the Diner's path.
@@ -247,8 +254,10 @@ update {
     if (vars.Version == null) {
         long now = Stopwatch.GetTimestamp();
         if (now < vars.NextScan) return false;
-        vars.NextScan = now + Stopwatch.Frequency;
-        if (game.ProcessName.ToLower() == "legostarwars") {
+        // Searching Dolphin's memory is slow. A PC game has to be known before its first screen.
+        bool pc = game.ProcessName.ToLower() == "legostarwars";
+        vars.NextScan = now + (pc ? Stopwatch.Frequency / 10 : Stopwatch.Frequency);
+        if (pc) {
             if (vars.IsVersion(game, vars.Patch2)) vars.Version = vars.Patch2;
             else if (vars.IsVersion(game, vars.Japanese)) vars.Version = vars.Japanese;
         } else {
@@ -276,12 +285,22 @@ update {
 
     // In the order the game changes them, so that none is seen without the one before it: a door's
     // name, then the requested level, then New Game's save slot.
+    byte[] fade = gamecube ? null : word(at["fade"]);
     byte[] door = read(at["door"], 16);
     byte[] level = word(at["level"]), request = word(at["level"] + 4), saveslot = word(at["saveslot"]);
+    byte[] restart = null, starting = null, steps = null, world = null, textloaded = null;
+    if (!gamecube) {
+        restart = word(at["restart"]);
+        starting = word(at["starting"]);
+        steps = word(at["steps"]);
+        world = word(at["world"]);
+        textloaded = word(at["textloaded"]);
+    }
     byte[] sceneplaying = word(at["scene"]), scene = word(at["scene"] + 4), introtext = word(at["introtext"]);
     byte[] bought = read(at["bought"], 18);
     if (level == null || request == null || saveslot == null || sceneplaying == null || scene == null
-        || introtext == null || bought == null || door == null) {
+        || introtext == null || bought == null || door == null || (!gamecube && (fade == null || restart == null
+        || starting == null || steps == null || world == null || textloaded == null))) {
         // Emulation stopped: look for the game again.
         if (!gamecube || !vars.IsMem1(game, mem1)) {
             vars.Version = null;
@@ -299,6 +318,18 @@ update {
     // The door the player last came through.
     current.door = Encoding.ASCII.GetString(door).Split('\0')[0];
     current.introtext = BitConverter.ToSingle(introtext, 0);
+    // Whether a PC game loads. Its main loop loads a level, prepares it, then steps it a frame at a time
+    // until there is a request or a restart and the picture has faded out, so it loads whenever it isn't
+    // stepping. Two waits inside that aren't loads: the intro text once START can end it, and the
+    // screens when the game starts.
+    current.loading = false;
+    if (!gamecube) {
+        bool stepped = BitConverter.ToInt32(steps, 0) != 0;
+        bool leaving = (current.request != -1 || BitConverter.ToInt32(restart, 0) != -1) && BitConverter.ToSingle(fade, 0) >= 1f;
+        bool textwaits = current.introtext == 1f && BitConverter.ToInt32(textloaded, 0) != 0;
+        bool booting = current.level == 124 && !stepped && BitConverter.ToInt32(world, 0) == 0;
+        current.loading = (leaving || BitConverter.ToInt32(starting, 0) != 0 || !stepped) && !textwaits && !booting;
+    }
     // Whether everything in the Diner's shop has been bought. Its first five hints are free, and never
     // count as bought.
     if (gamecube) {
@@ -374,6 +405,15 @@ update {
     // may never be seen playing; the pointer to it still changes.
     current.scenestarted = (current.scene != old.scene && current.scene != 0)
         || (!old.sceneplaying && current.sceneplaying);
+}
+
+isLoading {
+    return current.loading;
+}
+
+exit {
+    // Closing a PC game and starting it again is a load, until its first screen.
+    if (vars.Version != null && vars.Mem1 == IntPtr.Zero) timer.IsGameTimePaused = true;
 }
 
 start {

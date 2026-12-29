@@ -46,6 +46,8 @@ namespace Fake
         }
     }
 
+    public class Timer { public bool IsGameTimePaused; }
+
     public class Settings
     {
         private readonly Dictionary<string, bool> values = new Dictionary<string, bool>();
@@ -91,6 +93,9 @@ public static class Program
         public readonly Fake.Settings Settings = new Fake.Settings();
         public bool Running;
         private double rate;
+        private readonly Fake.Timer timer = new Fake.Timer();
+        /// Whether Game Time does what this line of a scenario says. GameCube is timed with its loads.
+        public bool Timed(string line) { return timer.IsGameTimePaused == (line == "loading" && !version.GameCube); }
 
         public Run(Version version)
         {
@@ -100,9 +105,9 @@ public static class Program
             for (long at = 0; version.GameCube && at < 0x200000; at += 1) game.Memory[0x10000 + at] = 0;
             Word(version.At["levels"] + 123 * 0xA8 + 8, version.GameCube ? 0x80700000 : 0x700000);
             Write(version.GameCube ? 0x80700000 : 0x700000, Encoding.ASCII.GetBytes("Map\\Map_E\0"));
-            foreach (var word in "level=124 request=-1 slot=-1 door= scene=none playing=0 text=0 unbought=49".Split(' ')) Set(word);
-            Script.startup(null, null, vars, null, Settings, ref rate);
-            Script.init(current, current, vars, game, Settings, ref rate);
+            foreach (var word in "level=124 request=-1 slot=-1 door= scene=none playing=0 text=0 unbought=49 restart=-1 fade=0 starting=0 steps=1000 world=1 textloaded=1".Split(' ')) Set(word);
+            Script.startup(null, null, vars, null, Settings, ref rate, null);
+            Script.init(current, current, vars, game, Settings, ref rate, timer);
             if (rate != 60) throw new Exception("refresh rate " + rate);
         }
 
@@ -154,8 +159,22 @@ public static class Program
                         Write(version.At["bought"] + i * 8, bytes);
                     }
                     break;
+                case "restart": case "starting": case "steps": case "world": case "textloaded":
+                    if (!version.GameCube) Word(version.At[parts[0]], number());
+                    break;
+                case "fade": if (!version.GameCube) Word(version.At["fade"], BitConverter.ToUInt32(BitConverter.GetBytes(float.Parse(value)), 0)); break;
                 default: throw new Exception(word);
             }
+        }
+
+        /// The game closes and starts again, as another process with the same memory. LiveSplit doesn't
+        /// update the script in between.
+        public void Reopen()
+        {
+            Script.exit(null, null, vars, null, Settings, ref rate, timer);
+            if (!Timed("loading")) throw new Exception("Game Time after the game closed");
+            current = new ExpandoObject();
+            Script.init(current, current, vars, game, Settings, ref rate, timer);
         }
 
         /// One update, in LiveSplit's order.
@@ -164,14 +183,15 @@ public static class Program
             Fake.Stopwatch.Now += Fake.Stopwatch.Frequency / 60;
             var old = new ExpandoObject();
             foreach (var pair in current) ((IDictionary<string, object>)old).Add(pair);
-            if (Script.update(old, current, vars, game, Settings, ref rate) == false) return "";
+            if (Script.update(old, current, vars, game, Settings, ref rate, timer) == false) return "";
             var action = "";
+            timer.IsGameTimePaused = Script.isLoading(old, current, vars, game, Settings, ref rate, timer);
             if (Running)
             {
-                if (Script.reset(old, current, vars, game, Settings, ref rate) == true) { action = "reset"; Running = false; }
-                else if (Script.split(old, current, vars, game, Settings, ref rate) == true) action = "split";
+                if (Script.reset(old, current, vars, game, Settings, ref rate, timer) == true) { action = "reset"; Running = false; }
+                else if (Script.split(old, current, vars, game, Settings, ref rate, timer) == true) action = "split";
             }
-            if (!Running && Script.start(old, current, vars, game, Settings, ref rate) == true)
+            if (!Running && Script.start(old, current, vars, game, Settings, ref rate, timer) == true)
             {
                 action = action == "reset" ? "restart" : "start";
                 Running = true;
@@ -184,7 +204,7 @@ public static class Program
     {
         dynamic script = new ExpandoObject();
         double rate = 0;
-        Script.startup(null, null, script, null, new Fake.Settings(), ref rate);
+        Script.startup(null, null, script, null, new Fake.Settings(), ref rate, null);
         var versions = new[] {
             new Version { Name = "GameCube", GameCube = true, At = script.GameCube },
             new Version { Name = "patch 2", At = script.Patch2 },
@@ -201,7 +221,14 @@ public static class Program
                 {
                     if (line[0] == '+') run.Settings[line.Substring(1)] = true;
                     else if (line[0] == '-') run.Settings[line.Substring(1)] = false;
+                    else if (line == "reopen") run.Reopen();
                     else if (line == "run") run.Running = true;
+                    else if (line == "loading" || line == "playing")
+                    {
+                        if (run.Timed(line)) continue;
+                        Console.WriteLine(version.Name + ": " + lines[0] + ": not " + line);
+                        failed++;
+                    }
                     else if (line == "stop") run.Running = false;
                     else
                     {

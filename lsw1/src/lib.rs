@@ -15,7 +15,7 @@ mod rules;
 use asr::{
     future::{next_tick, retry},
     settings::Gui,
-    timer,
+    timer::{self, TimerState},
 };
 use rules::{Action, Engine, Settings, TICKS_PER_SECOND};
 
@@ -24,17 +24,22 @@ asr::panic_handler!();
 
 async fn main() {
     let mut settings = Settings::register();
+    // Looking for the game is slow while Dolphin runs another one, but once a PC game has closed, its
+    // next start has to be found before its first screen.
+    let mut search_rate = 1.0;
     loop {
-        asr::set_tick_rate(1.0);
+        asr::set_tick_rate(search_rate);
         let game = retry(memory::attach).await;
         asr::print_message(game.name());
         asr::set_tick_rate(TICKS_PER_SECOND.into());
         let mut engine = Engine::default();
+        let mut timed = false;
 
         while game.process.is_open() {
             settings.update();
             if let Some(state) = game.poll() {
-                match engine.step(&settings, timer::state(), state) {
+                let action = engine.step(&settings, timer::state(), state);
+                match action {
                     Some(Action::Start) => timer::start(),
                     Some(Action::Reset) => timer::reset(),
                     Some(Action::Restart) => {
@@ -44,11 +49,38 @@ async fn main() {
                     Some(Action::Split) => timer::split(),
                     None => {}
                 }
+                let new_run = matches!(action, Some(Action::Start | Action::Restart));
+                timed = time_game(state.loading(), timed && !new_run);
             } else if !game.is_there() {
                 // Emulation stopped: look for the game again.
                 break;
             }
             next_tick().await;
         }
+        search_rate = 1.0;
+        if game.is_pc() {
+            // Closing the game and starting it again is a load, until its first screen.
+            time_game(true, timed);
+            search_rate = 10.0;
+        }
     }
+}
+
+/// Stops Game Time during loads. `timed` is whether it already runs in this attempt, and so is the
+/// result.
+fn time_game(loading: bool, timed: bool) -> bool {
+    if timer::state() == TimerState::NotRunning {
+        return false;
+    }
+    if !timed {
+        // Game Time only exists once it has been stopped and has gone on.
+        timer::pause_game_time();
+        timer::resume_game_time();
+    }
+    if loading {
+        timer::pause_game_time();
+    } else {
+        timer::resume_game_time();
+    }
+    true
 }

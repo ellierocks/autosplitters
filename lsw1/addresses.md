@@ -15,6 +15,12 @@ What the splitter reads in each version, and the evidence for it. The rules in [
 | Level table, entries of `0xA8` bytes | `0x801D68E0` | `0x76C0E8` | `0x76D0D8` |
 | Fade of the intro text, float | `0x8040A654` | `0x79ABF8` | `0x798EB8` |
 | What the shop has sold, 18 bytes | `0x803E0458` | `0x32D8A60` | `0x329C2E0` |
+| Restart the level, int32, -1 for no | | `0x76A028` | `0x76B028` |
+| Fade out, float, 1 for black | | `0x7722E0` | `0x7732D0` |
+| Level being prepared, int32 | | `0x32D85C0` | `0x329BE40` |
+| Steps the level has had, int32 | | `0x32D8AB4` | `0x329C334` |
+| Pointer to the level, 0 during the legal screens | | `0x77220C` | `0x7731FC` |
+| Level behind the intro text has loaded, int32 | | `0x7721F0` | `0x7731E0` |
 
 GameCube memory is big-endian. The emulators hold it as a 32 MiB mapping, and the addresses are offsets into it plus
 `0x80000000`. The PC exes have no relocations and always load at
@@ -70,6 +76,16 @@ are for the Japanese exe unless they say otherwise.
   `0x775890`), and only buying sets a bit. Its characters are entries 25 to 55 of the table at `0x801D53C8` (Japanese
   `0x7693A8`, patch 2 `0x7683A8`), and it has 10 extras. The tables are the same in all three. The shop opens by
   reading these bits (GameCube `0x801474EC`, Japanese `0x48A518` and `0x48A83F`, patch 2 `0x48A888` and `0x48ABA0`).
+- **Loads:** the main loop (`0x457F90`) loads a level, prepares it (flag set at `0x458459`, cleared at `0x45852B`), sets
+  the step count to 0 (`0x458537`), then steps the level once a frame (`0x458984`). It leaves that for the next load
+  only when there is a request or a restart and the fade out is at 1 (`0x4586F0` to `0x458743`, patch 2 `0x4587C0`).
+  The count rises just before the first frame of the wipe is shown.
+- **The intro text's load** (`0x4536E0`): the level loads behind the text. The flag is cleared as that
+  starts (`0x4536CF`) and set when it is done (`0x453635`, `0x453657`). START only counts from then on (`0x45385F`).
+- **The legal screens** (`0x48E8E0`) set the level pointer to 0 before the first one fades in (`0x48E96F`, patch 2
+  `0x48ECD3`) and put it back after the last text (`0x48F08B`, patch 2 `0x48F3ED`).
+- **Not used for loads:** `0x2C022E8` in patch 2, which older load removers read, is how the picture is cleared before
+  drawing (written in `0x408960`). It is also set when nothing loads, and not for all of a load.
 - **Outro cutscenes:** the code that handles each boss's death queues these. In Free Play it skips them and
   requests the status screen.
 

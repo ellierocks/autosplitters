@@ -6,6 +6,12 @@
 # after => must come at once and only once; without one, nothing may happen. `scene` is the index of
 # the cutscene that started, `playing` whether it still plays, `text` the fade of
 # the intro text, `unbought` how many of the shop's items are left.
+#
+# "loading" and "playing" say whether Game Time must be stopped now. On GameCube it never is. "reopen"
+# closes the game and starts it again; Game Time must be stopped in between. The PC game's loop has
+# `restart`, whether the level is to start over, `fade`, how far the picture has faded out, `starting`,
+# whether the level is being prepared, `steps`, how many steps it has had, `world`, 0 while the legal
+# screens are up, and `textloaded`, whether START can end the intro text.
 
 == New Game starts, and holding its request doesn't start again
 1 request=123 => start
@@ -484,3 +490,75 @@ run
 0.03 scene=37 playing=1 => split
 0.03 scene=none playing=0
 3 scene=37 playing=1
+
+== going to another room loads from the end of the fade out to the first step
+run
+1 level=1
+playing
+0.4 request=2 fade=0.9
+playing
+0.1 fade=1
+loading
+0.1 starting=1
+loading
+0.1 request=-1 level=2
+loading
+0.1 starting=0 steps=0
+loading
+0.4 steps=1 fade=0.9
+playing
+1 steps=30 fade=0
+playing
+
+== starting the same room over loads too
+run
+1 level=1
+0.4 restart=0 fade=0.9
+playing
+0.1 fade=1
+loading
+0.1 starting=1 restart=-1
+loading
+0.1 starting=0 steps=0
+loading
+1 steps=1 fade=0.9
+playing
+
+== a picture that stays black without a request isn't a load
+run
+2 level=1 fade=1
+playing
+
+== waiting for START on the intro text counts once the level has loaded
+run
+1 level=0 text=1 textloaded=0 steps=0
+loading
+10 textloaded=1
+playing
+0.5 text=0.5
+loading
+0.5 text=0
+loading
+1 steps=1
+playing
+
+== an intro text left over doesn't hide the next load
+run
+1 level=0 text=0
+1 request=1 fade=1
+loading
+
+== closing the game counts again from the legal screens
+-resetonmenu
+run
+1 level=1
+playing
+reopen
+1 level=124 steps=0 fade=1
+loading
+10 world=0
+playing
+1 world=1
+loading
+1 steps=1
+playing
