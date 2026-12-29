@@ -45,7 +45,7 @@ pub(crate) struct Settings {
     #[default = false]
     pub(crate) ruinwarp: bool,
 
-    /// Split on the final hit, not after the cutscene that follows it
+    /// Split on the final hit
     _end: Title,
     /// Darth Maul (Any%)
     ///
