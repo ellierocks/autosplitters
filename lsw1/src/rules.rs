@@ -1,8 +1,8 @@
 //! When to start, split and reset. These rules are the same for every version of the game, and
 //! the same as in `../lsw1.asl`; `../scenarios.txt` runs through both.
 //!
-//! They come from the game's code. A chapter ends when the game requests its outro or its status
-//! screen, which is where the player loses control.
+//! They come from the game's code. A chapter splits when the game requests its status screen, which
+//! is when its outro freezes and the picture starts to wipe.
 
 use asr::{
     settings::{gui::Title, Gui},
@@ -38,13 +38,8 @@ pub(crate) struct Settings {
     #[default = false]
     pub(crate) rushstart: bool,
 
-    /// Split (the end of every chapter always does)
+    /// Split (every chapter always does, as it goes to its status screen)
     _split: Title,
-    /// When a chapter's outro ends, not when it starts
-    ///
-    /// For single Story levels. The final hits below then don't split.
-    #[default = false]
-    pub(crate) outroend: bool,
     /// On every room of the Any% route
     ///
     /// Each room splits once per visit to its chapter. Laps 2 and 3 of the podrace count as rooms.
@@ -56,22 +51,31 @@ pub(crate) struct Settings {
     #[default = false]
     pub(crate) ruinwarp: bool,
 
-    /// Split on the final hit
+    /// End the run on
     _end: Title,
-    /// Darth Maul (Any%)
+    /// Darth Maul's outro (Any%)
     ///
-    /// Tick the chapter your run ends on. A chapter still splits only once.
+    /// Tick what your run ends on. An outro then splits as it starts, when you lose control, and
+    /// not again at the status screen.
     #[default = true]
     pub(crate) maul: bool,
-    /// Darth Vader (All Minikits)
+    /// Count Dooku's outro (NoCut + NoShips)
+    #[default = false]
+    pub(crate) dooku: bool,
+    /// Darth Vader's outro (All Minikits)
     #[default = false]
     pub(crate) vader: bool,
-    /// A New Hope (All Levels, 100%)
+    /// A New Hope's outro (All Levels, 100% NSR)
     #[default = false]
     pub(crate) anh: bool,
-    /// Gunship Cavalry (Minikit Rush, True Jedi Rush)
+    /// Gunship Cavalry's outro (Minikit Rush, True Jedi Rush)
     #[default = false]
     pub(crate) rushend: bool,
+    /// The last purchase in the shop (100%)
+    ///
+    /// Splits when every hint, character and extra that costs studs has been bought.
+    #[default = false]
+    pub(crate) shop: bool,
 
     /// Reset the timer
     _reset: Title,
@@ -107,6 +111,8 @@ pub(crate) struct State {
     /// The seconds left of the fade out of a chapter's intro text. Stays at 1 until START is
     /// pressed.
     pub(crate) intro_text: f32,
+    /// Whether everything in the Diner's shop has been bought.
+    pub(crate) shop_empty: bool,
 }
 
 /// The Diner and the title screen in the level table.
@@ -157,10 +163,11 @@ const KASHYYYK: i32 = 100;
 const RUIN: i32 = 105;
 const VADER: i32 = 111;
 
-/// Story's outro levels that lead only to their chapter's status screen (Nocuts
-/// Noships' list): FailedNeg_Outro, Gungan_Outro2, Rescue_Outro, PodRace_Outro1/2,
-/// Retake_Outro, Kamino_Outro1/2, Jedi_Outro, Dooku_Outro and Cruiser_Outro1/2.
-const OUTROS: &[i32] = &[5, 12, 21, 30, 31, 42, 59, 60, 74, 82, 95, 96];
+/// Story's outro levels, which lead only to their chapter's status screen: FailedNeg_Outro,
+/// Gungan_Outro2, Rescue_Outro, PodRace_Outro1/2, Retake_Outro, Kamino_Outro1/2, Jedi_Outro,
+/// Dooku_Outro and Cruiser_Outro1/2.
+const OUTROS: &[i32] = &[5, 12, 21, 30, 31, 42, 59, 60, 74, DOOKU_OUTRO, 95, 96];
+const DOOKU_OUTRO: i32 = 82;
 
 /// The chapter (its first level index) a level belongs to.
 fn chapter_of(level: i32) -> Option<i32> {
@@ -170,12 +177,10 @@ fn chapter_of(level: i32) -> Option<i32> {
         .map(|&(first, _)| first)
 }
 
-/// Whether requesting this level means its chapter's level has ended: it is the chapter's
-/// status level, or an outro level that only leads there. The game requests one when a
-/// chapter's last level ends, in Story and Free Play, with or without Nocuts Noships.
-fn ends_chapter(request: i32, outro_end: bool) -> bool {
-    (!outro_end && OUTROS.contains(&request))
-        || CHAPTERS.iter().any(|&(_, status)| status == request)
+/// Whether this is a chapter's status screen. The game requests it when the outro ends or, for a
+/// chapter without one and in Free Play, when the chapter's last level does.
+fn is_status(level: i32) -> bool {
+    CHAPTERS.iter().any(|&(_, status)| status == level)
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -277,8 +282,8 @@ const _: () = assert!(ROOMS.len() <= 64);
 const PODRACE_LAP: &[u8] = b"door_B";
 const PODRACE_LAP_SPLITS: u8 = 2;
 
-/// The cutscenes that start on the final hit of a run, in the game's list of cutscenes. Darth
-/// Vader's is another one if the players are a certain pair of characters.
+/// The outros that are cutscenes in their chapter's last level, in the game's list of cutscenes.
+/// Darth Vader's is another one if the players are a certain pair of characters.
 const MAUL_END: &[i32] = &[37]; // ep1_darthmaul_outro
 const VADER_END: &[i32] = &[89, 90]; // ep3_darthvader_outro1, ep3_darthvader_outro2
 const ANH_END: &[i32] = &[95]; // ep4_episode_outro
@@ -321,6 +326,15 @@ impl<T: Copy + PartialEq> Recent<T> {
         }
         false
     }
+
+    /// Which of these was the value within the last second.
+    fn any_of(&self, values: &[T]) -> Option<T> {
+        self.0
+            .iter()
+            .flatten()
+            .map(|&(value, _)| value)
+            .find(|value| values.contains(value))
+    }
 }
 
 /// Recent values of everything a split waits for a change of.
@@ -330,6 +344,7 @@ struct History {
     request: Recent<i32>,
     door: Recent<[u8; 16]>,
     scene: Recent<(bool, u32)>,
+    shop_empty: Recent<bool>,
 }
 
 impl History {
@@ -349,6 +364,9 @@ impl History {
         if self.scene.had((current.scene_playing, current.scene)) {
             old.scene_playing = current.scene_playing;
             old.scene = current.scene;
+        }
+        if self.shop_empty.had(current.shop_empty) {
+            old.shop_empty = current.shop_empty;
         }
         old
     }
@@ -371,8 +389,8 @@ pub(crate) struct Engine {
     taken: u64,
     /// Podrace lap door crossings in this visit.
     laps: u8,
-    /// The chapter whose end has split in this visit. Its final hit, outro and status screen
-    /// can all come after each other, and only the first counts.
+    /// The chapter whose end has split in this visit. Its outro and its status screen come after
+    /// each other, and only the first that splits counts.
     ended: Option<i32>,
     /// The level the game is leaving, until the picture wipes to the new one.
     leaving: Option<i32>,
@@ -386,6 +404,7 @@ impl Engine {
         last?;
         let (old, cur) = (&old, &cur);
 
+        let skipped = self.skipped_outro(old, cur);
         let chapter = chapter_of(cur.level);
         if chapter_of(old.level) != chapter {
             self.taken = 0;
@@ -428,7 +447,7 @@ impl Engine {
                     Action::Reset
                 })
             }
-            TimerState::Running => self.split(s, old, cur).then_some(Action::Split),
+            TimerState::Running => (skipped || self.split(s, old, cur)).then_some(Action::Split),
             _ => None,
         }
     }
@@ -446,15 +465,34 @@ impl Engine {
         }
     }
 
+    /// Nocuts Noships goes from a chapter's last level to the next chapter or the Diner when the
+    /// game requests the outro. The outro and the status screen never load, nor do the vehicle
+    /// chapters it skips on the way, so this is where the chapter ends.
+    fn skipped_outro(&self, old: &State, cur: &State) -> bool {
+        old.level != cur.level
+            && ![old.level, cur.level]
+                .iter()
+                .any(|level| OUTROS.contains(level))
+            && self
+                .history
+                .request
+                .any_of(OUTROS)
+                .is_some_and(|outro| self.ended != chapter_of(outro))
+    }
+
     fn split(&mut self, s: &Settings, old: &State, cur: &State) -> bool {
-        let ending = cur.request != old.request && ends_chapter(cur.request, s.outroend);
-        if ending && self.end(chapter_of(cur.request)) {
+        let requested = cur.request != old.request;
+        let ending = is_status(cur.request) || (s.dooku && cur.request == DOOKU_OUTRO);
+        if requested && ending && self.end(chapter_of(cur.request)) {
+            return true;
+        }
+        if s.shop && cur.level == DINER && cur.shop_empty && !old.shop_empty {
             return true;
         }
         if s.room && self.room(old, cur) {
             return true;
         }
-        let final_hit = [
+        let outro = [
             (s.maul, MAUL_END),
             (s.vader, VADER_END),
             (s.anh, ANH_END),
@@ -462,7 +500,7 @@ impl Engine {
         ]
         .iter()
         .any(|(on, scenes)| *on && scenes.contains(&cur.cutscene));
-        if final_hit && !s.outroend && scene_started(old, cur) && self.end(chapter_of(cur.level)) {
+        if outro && scene_started(old, cur) && self.end(chapter_of(cur.level)) {
             return true;
         }
         // The game also forgets the door when it loads the status screen, after the chapter ended.

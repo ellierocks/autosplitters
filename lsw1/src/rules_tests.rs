@@ -1,5 +1,5 @@
 use super::*;
-use crate::memory::{Version, GAMECUBE, JAPANESE, PATCH_2};
+use crate::memory::{Version, CHARACTERS, EXTRAS, GAMECUBE, HINTS, JAPANESE, PATCH_2};
 use std::{
     collections::HashMap,
     format,
@@ -17,15 +17,16 @@ fn defaults() -> Settings {
         freeplay: false,
         rushstart: false,
         introtext: false,
-        outroend: false,
         _split: Title,
         room: false,
         ruinwarp: false,
         _end: Title,
         maul: true,
+        dooku: false,
         vader: false,
         anh: false,
         rushend: false,
+        shop: false,
         _reset: Title,
         resetonmenu: true,
         ngplus: false,
@@ -38,13 +39,14 @@ fn set(s: &mut Settings, id: &str, on: bool) {
         "freeplay" => &mut s.freeplay,
         "rushstart" => &mut s.rushstart,
         "introtext" => &mut s.introtext,
-        "outroend" => &mut s.outroend,
         "room" => &mut s.room,
         "ruinwarp" => &mut s.ruinwarp,
         "maul" => &mut s.maul,
+        "dooku" => &mut s.dooku,
         "vader" => &mut s.vader,
         "anh" => &mut s.anh,
         "rushend" => &mut s.rushend,
+        "shop" => &mut s.shop,
         "resetonmenu" => &mut s.resetonmenu,
         "ngplus" => &mut s.ngplus,
         _ => panic!("{id}"),
@@ -71,6 +73,7 @@ impl Memory {
             ("scene", "none"),
             ("playing", "0"),
             ("text", "0"),
+            ("unbought", "49"),
         ] {
             memory.set(key, value);
         }
@@ -119,7 +122,35 @@ impl Memory {
                 self.word(scene + 8, v.cutscenes + int() * 0x40);
             }
             "text" => self.word(v.intro_text, value.parse::<f32>().unwrap().to_bits()),
+            "unbought" => self.sell_all_but(int()),
             _ => panic!("{key}"),
+        }
+    }
+
+    /// Everything in the shop is bought except the last few, in its order: hints, characters, extras.
+    fn sell_all_but(&mut self, left: u32) {
+        let mut items: Vec<(u32, u32)> = (5..13).map(|bit| (0, bit)).collect();
+        items.extend((0..31).map(|bit| (8, bit)));
+        items.extend((0..10).map(|bit| (16, bit)));
+        let mut bought = [0u64; 3];
+        for &(at, bit) in &items[..items.len() - left as usize] {
+            bought[at as usize / 8] |= 1 << bit;
+        }
+        self.buy(bought);
+    }
+
+    fn buy(&mut self, bought: [u64; 3]) {
+        let [hints, characters, extras] = bought;
+        let at = self.version.bought;
+        let extras = extras as u16;
+        if self.version.big_endian {
+            self.write(at, &hints.to_be_bytes());
+            self.write(at + 8, &characters.to_be_bytes());
+            self.write(at + 16, &extras.to_be_bytes());
+        } else {
+            self.write(at, &hints.to_le_bytes());
+            self.write(at + 8, &characters.to_le_bytes());
+            self.write(at + 16, &extras.to_le_bytes());
         }
     }
 
@@ -190,6 +221,26 @@ fn scenarios() {
         }
     }
     assert!(ran >= 3 * 30);
+}
+
+/// Each item in the shop counts, and nothing else does.
+#[test]
+fn the_shop_is_empty_without_any_item_missing() {
+    let all = [HINTS, CHARACTERS, EXTRAS.into()];
+    assert_eq!(all.map(u64::count_ones), [8, 31, 10]);
+    for version in [&GAMECUBE, &PATCH_2, &JAPANESE] {
+        let mut memory = Memory::new(version);
+        memory.buy(all);
+        assert!(memory.state().shop_empty);
+        for kind in 0..3 {
+            for bit in (0..64).filter(|bit| all[kind] >> bit & 1 == 1) {
+                let mut bought = all;
+                bought[kind] ^= 1 << bit;
+                memory.buy(bought);
+                assert!(!memory.state().shop_empty, "{} {kind} {bit}", version.name);
+            }
+        }
+    }
 }
 
 /// Desktop LiveSplit can't do this one: it doesn't ask a script about a finished run.
@@ -273,7 +324,7 @@ fn settings_match_the_asl() {
         }
     }
     assert_eq!(rust, asl);
-    assert_eq!(rust.len(), 17);
+    assert_eq!(rust.len(), 18);
 }
 
 #[test]
@@ -339,6 +390,7 @@ fn addresses_match_the_asl() {
             ("cutscenes", v.cutscenes),
             ("levels", v.levels),
             ("introtext", v.intro_text),
+            ("bought", v.bought),
         ] {
             let entry = format!("{{ \"{key}\", 0x{address:X} }}");
             assert!(table.contains(&entry), "{name} {entry}");
