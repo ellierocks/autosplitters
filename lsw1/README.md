@@ -10,7 +10,7 @@ logic changes go into both.
 
 ## Install
 
-Open the [GitHub releases page](https://github.com/ellierocks767/autosplitters/releases) and choose the newest
+Open the [GitHub releases page](https://github.com/ellierocks/autosplitters/releases) and choose the newest
 `lsw1-v*` release. Under **Assets**, download the file for your LiveSplit version.
 
 - **Desktop LiveSplit** uses `dolphin.asl`. Add it as a Scriptable Auto Splitter. It reads memory through LiveSplit directly
@@ -32,7 +32,7 @@ Open the [GitHub releases page](https://github.com/ellierocks767/autosplitters/r
 
 ### How it splits
 
-Every rule comes from the game's code (the [lsw1 decomp](https://github.com/ellierocks767/lsw1-decomp)), and works
+Every rule comes from the game's code (the [lsw1 decomp](https://github.com/ellierocks/lsw1-decomp)), and works
 the same in stock Dolphin and Podrace, with or without Nocuts Noships.
 
 - **Chapters** split when their last level ends: the moment the game asks for the chapter's status screen, or the
