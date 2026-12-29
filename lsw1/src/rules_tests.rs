@@ -66,7 +66,6 @@ impl Memory {
             ("door", ""),
             ("scene", "none"),
             ("playing", "0"),
-            ("countdown", "0"),
         ] {
             memory.set(key, value);
         }
@@ -113,11 +112,6 @@ impl Memory {
                 let scene = heap + int() * 0x18;
                 self.word(v.scene + 4, scene);
                 self.word(scene + 8, v.cutscenes + int() * 0x40);
-            }
-            "countdown" => {
-                self.word(v.podrace, heap + 0x1000);
-                let value: f32 = value.parse().unwrap();
-                self.word(heap + 0x1000 + v.countdown, value.to_bits());
             }
             _ => panic!("{key}"),
         }
@@ -337,8 +331,6 @@ fn addresses_match_the_asl() {
             ("door", v.door),
             ("scene", v.scene),
             ("cutscenes", v.cutscenes),
-            ("podrace", v.podrace),
-            ("countdown", v.countdown),
             ("levels", v.levels),
         ] {
             let entry = format!("{{ \"{key}\", 0x{address:X} }}");

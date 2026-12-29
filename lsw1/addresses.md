@@ -12,18 +12,17 @@ What the splitter reads in each version, and the evidence for it. The rules in [
 | Cutscene playing, int32 | `0x8040AFAC` | `0x32DCA68` | `0x32A02E8` |
 | Pointer to that cutscene | `0x8040AFB0` | `0x32DCA6C` | `0x32A02EC` |
 | Cutscene list, 96 entries of `0x40` bytes | `0x801DF4E0` | `0x7687A0` | `0x7697A0` |
-| Pointer to the podrace's state | `0x80409C94` | `0x79C50C` | `0x79A7C8` |
-| Countdown in that state, float | `+0xB000` | `+0xAF80` | `+0xAF80` |
-| Level table, entries of `0xA8` bytes | `0x801D68EC` | `0x76C0E8` | `0x76D0D8` |
+| Level table, entries of `0xA8` bytes | `0x801D68E0` | `0x76C0E8` | `0x76D0D8` |
 
-GameCube memory is big-endian. The emulators hold it as a 32 MiB mapping with the disc magic `0xC2339F3D` at `0x1C`,
-and the addresses are offsets into it minus `0x80000000`. The PC exes have no relocations and always load at
+GameCube memory is big-endian. The emulators hold it as a 32 MiB mapping, and the addresses are offsets into it plus
+`0x80000000`. The PC exes have no relocations and always load at
 `0x400000`, so their addresses are absolute.
 
-## Telling the PC versions apart
+## Telling the versions apart
 
 Level 123's path pointer, at `+8` in its table entry, leads to `Map\Map_E` only at the running version's table
-address. This doesn't depend on the exe's hash, so patched and unpacked exes work. An ignored test checks it against
+address. This doesn't depend on the exe's hash, so patched and unpacked exes work. Other GameCube
+games, and the PAL version of this one, don't have it there, so the splitter leaves them alone. An ignored test checks it against
 the real files:
 
 ```fish
@@ -46,11 +45,14 @@ are for the Japanese exe unless they say otherwise.
   start on loading a save.
 - **Requests** hold from the start of the fade out until the picture wipes to the new level. In patch 2, New Game's
   request cleared about 2 seconds after level 123 loaded.
-- **Doors** (`0x4510B0`): one function copies the door's name and requests the level it leads to.
+- **Doors** (`0x4510B0`, GameCube `0x800C9648`): one function copies the door's name, then requests the level it leads
+  to. The splitter reads them in that order too.
+- **The door's name is cleared** by quitting (GameCube `0x800CC2FC`), and after loading a level that has no door with
+  that name (`0x800C8CE4`). The second is what the Ruin wrong warps to the endings do, but so does the status screen.
 - **Cutscene pointer:** the entry in the cutscene list is at `+8` in what it points to. PC clears and sets the pointer
   every frame (`0x41CDE0`), which the one second filter hides.
-- **Podrace countdown** is set to 3.0 (`0x485120`) and counts down to 0, when the lights go green (`0x485180`,
-  patch 2 `0x4854F0`). In patch 2 it read 3.0 as the track appeared.
+- **The podrace's levels** are 23 to 26 for its intro, then 27, 28 and 29 for its track, which repeat every lap. A
+  Rush run starts when 27 is entered from the intro.
 - **Final hits:** the code that handles each boss's death queues these cutscenes. In Free Play it skips them and
   requests the status screen.
 

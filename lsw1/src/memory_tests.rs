@@ -20,11 +20,20 @@ fn tells_the_real_pc_versions_apart() {
 
 #[test]
 fn a_version_is_known_by_the_diners_path() {
-    for (version, other) in [(&PATCH_2, &JAPANESE), (&JAPANESE, &PATCH_2)] {
+    for (version, other) in [
+        (&PATCH_2, &JAPANESE),
+        (&JAPANESE, &PATCH_2),
+        (&GAMECUBE, &PATCH_2),
+    ] {
         let read = |address: u32, bytes: &mut [u8]| {
             let diner = version.levels + 123 * LEVEL_SIZE + 8;
             if address == diner {
-                bytes.copy_from_slice(&0x65_0000u32.to_le_bytes());
+                let path = 0x65_0000u32;
+                bytes.copy_from_slice(&if version.big_endian {
+                    path.to_be_bytes()
+                } else {
+                    path.to_le_bytes()
+                });
             } else if address == 0x65_0000 {
                 bytes.copy_from_slice(DINER_PATH);
             } else {

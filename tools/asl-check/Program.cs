@@ -96,10 +96,11 @@ public static class Program
         {
             this.version = version;
             game.ProcessName = version.GameCube ? "Dolphin" : "LegoStarwars";
-            if (version.GameCube) Write(0x8000001C, new byte[] { 0xC2, 0x33, 0x9F, 0x3D });
+            // The other mapping is another GameCube game.
+            for (long at = 0; version.GameCube && at < 0x200000; at += 1) game.Memory[0x10000 + at] = 0;
             Word(version.At["levels"] + 123 * 0xA8 + 8, version.GameCube ? 0x80700000 : 0x700000);
             Write(version.GameCube ? 0x80700000 : 0x700000, Encoding.ASCII.GetBytes("Map\\Map_E\0"));
-            foreach (var word in "level=124 request=-1 slot=-1 door= scene=none playing=0 countdown=0".Split(' ')) Set(word);
+            foreach (var word in "level=124 request=-1 slot=-1 door= scene=none playing=0".Split(' ')) Set(word);
             Script.startup(null, null, vars, null, Settings, ref rate);
             Script.init(current, current, vars, game, Settings, ref rate);
             if (rate != 60) throw new Exception("refresh rate " + rate);
@@ -139,10 +140,6 @@ public static class Program
                     if (value == "none") { Word(version.At["scene"] + 4, 0); break; }
                     Word(version.At["scene"] + 4, heap + number() * 0x18);
                     Word(heap + number() * 0x18 + 8, version.At["cutscenes"] + number() * 0x40);
-                    break;
-                case "countdown":
-                    Word(version.At["podrace"], heap + 0x1000);
-                    Word(heap + 0x1000 + version.At["countdown"], BitConverter.ToUInt32(BitConverter.GetBytes(float.Parse(value)), 0));
                     break;
                 default: throw new Exception(word);
             }

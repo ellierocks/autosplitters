@@ -79,23 +79,41 @@ run
 1 level=9
 5 request=-1
 
-== Rush runs start when the countdown ends
+== Rush runs start at the wipe from the podrace's intro to its track
 +rushstart
+-newgame
+1 request=123
+3 level=123 request=-1 slot=1
+1 request=23
+3 level=23 request=-1
+1 request=26
+3 level=26 request=-1
+1 request=27
+0.2 level=27
+5 request=-1 => start
+
+== a podrace in Free Play or its later laps don't start a Rush run
+-newgame
++rushstart
+5 level=123
+1 request=27
+0.2 level=27
+5 request=-1
+1 request=28
+1 level=28
+1 request=-1
+1 request=29
+1 level=29
+1 request=-1
+1 request=27
+1 level=27
+5 request=-1
+
+== the podrace after its intro doesn't start a run by itself
 3 level=26
 1 request=27
-0.2 level=27 countdown=0
-1 countdown=3 request=-1
-1 countdown=1.5
-1 countdown=0.01
-1 countdown=-0.005 => start
-5 countdown=-1
-
-== what an earlier race left behind doesn't start a run
-+rushstart
-3 level=26 countdown=-0.005
 0.2 level=27
-1 countdown=1000
-1 countdown=0
+5 request=-1
 
 == a chapter splits once, at its outro
 run
@@ -281,6 +299,14 @@ run
 5 door=door_x
 5 door=door_to_archive
 1 door= request=123
+
+== leaving Ruin for its status screen is no wrong warp
++ruinwarp
+run
+5 level=109 door=door_to_archive
+1 request=110 => split
+1 level=110 door=
+3 request=-1
 
 == Podrace's co-op rollback replays a room, a chapter's end and a final hit
 +room

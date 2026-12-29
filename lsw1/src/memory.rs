@@ -18,11 +18,7 @@ pub(crate) struct Version {
     pub(crate) scene: u32,
     /// The list of all cutscenes. A cutscene's header, at +8 in it, is an entry of this.
     pub(crate) cutscenes: u32,
-    /// Points to the podrace's state while its track is loaded.
-    pub(crate) podrace: u32,
-    /// The seconds left before the race starts, in the podrace's state.
-    pub(crate) countdown: u32,
-    /// The level table. Only the PC versions are told apart by it.
+    /// The level table, which the versions are told apart by.
     pub(crate) levels: u32,
 }
 
@@ -34,9 +30,7 @@ pub(crate) const GAMECUBE: Version = Version {
     door: 0x801DC964,
     scene: 0x8040AFAC,
     cutscenes: 0x801DF4E0,
-    podrace: 0x80409C94,
-    countdown: 0xB000,
-    levels: 0x801D68EC,
+    levels: 0x801D68E0,
 };
 pub(crate) const PATCH_2: Version = Version {
     name: "LEGO Star Wars (PC, patch 2)",
@@ -46,8 +40,6 @@ pub(crate) const PATCH_2: Version = Version {
     door: 0x79B0E0,
     scene: 0x32DCA68,
     cutscenes: 0x7687A0,
-    podrace: 0x79C50C,
-    countdown: 0xAF80,
     levels: 0x76C0E8,
 };
 pub(crate) const JAPANESE: Version = Version {
@@ -58,8 +50,6 @@ pub(crate) const JAPANESE: Version = Version {
     door: 0x7993A0,
     scene: 0x32A02E8,
     cutscenes: 0x7697A0,
-    podrace: 0x79A7C8,
-    countdown: 0xAF80,
     levels: 0x76D0D8,
 };
 
@@ -87,8 +77,6 @@ const MEM1_START: u32 = 0x8000_0000;
 /// The memory a GameCube has. Dolphin's mapping of it is larger.
 const MEM1_END: u32 = 0x8180_0000;
 const MEM1_MAPPING: u64 = 0x200_0000;
-/// At 0x1C in a GameCube game's memory.
-const GAMECUBE_MAGIC: [u8; 4] = [0xC2, 0x33, 0x9F, 0x3D];
 
 impl Version {
     /// Reads the game with `read`, which takes the game's own addresses.
@@ -103,21 +91,21 @@ impl Version {
             read(address, bytes.as_flattened_mut())?;
             Some(bytes.map(|bytes| self.word(bytes)))
         };
-        let [level, request] = pair(self.level)?;
-        let [scene_playing, scene] = pair(self.scene)?;
-        // A pointer that isn't set yet, or is left over, is no cutscene and no countdown.
-        let cutscene = || {
-            let header = word(scene.checked_add(8)?)?.checked_sub(self.cutscenes)?;
-            let index = header / CUTSCENE_SIZE;
-            (header % CUTSCENE_SIZE == 0 && index < CUTSCENE_COUNT).then_some(index as i32)
-        };
-        let countdown = || word(word(self.podrace)?.checked_add(self.countdown)?);
+        // Before the request: a door's name changes just before the game requests a level.
         let mut door = [0; 16];
         read(self.door, &mut door)?;
         // Only the name counts, not what an earlier, longer one left after it.
         if let Some(end) = door.iter().position(|&byte| byte == 0) {
             door[end..].fill(0);
         }
+        let [level, request] = pair(self.level)?;
+        let [scene_playing, scene] = pair(self.scene)?;
+        // A pointer that isn't set yet, or is left over, is no cutscene.
+        let cutscene = || {
+            let header = word(scene.checked_add(8)?)?.checked_sub(self.cutscenes)?;
+            let index = header / CUTSCENE_SIZE;
+            (header % CUTSCENE_SIZE == 0 && index < CUTSCENE_COUNT).then_some(index as i32)
+        };
         Some(State {
             level: level as i32,
             request: request as i32,
@@ -127,7 +115,6 @@ impl Version {
             scene_playing: scene_playing != 0,
             scene,
             cutscene: cutscene().unwrap_or(-1),
-            countdown: countdown().map_or(0.0, f32::from_bits),
         })
     }
 
@@ -139,7 +126,7 @@ impl Version {
         }
     }
 
-    /// Whether this PC version is the one running.
+    /// Whether this version is the one running.
     pub(crate) fn matches(&self, read: impl Fn(u32, &mut [u8]) -> Option<()>) -> bool {
         let diner = self.levels + crate::rules::DINER as u32 * LEVEL_SIZE;
         let mut pointer = [0; 4];
@@ -169,10 +156,8 @@ impl Game {
 
     /// Whether the game is still where it was found.
     pub(crate) fn is_there(&self) -> bool {
-        match self.mem1 {
-            Some(mem1) => is_mem1(&self.process, mem1),
-            None => self.process.is_open(),
-        }
+        self.version
+            .matches(|address, bytes| read(&self.process, self.mem1, address, bytes))
     }
 }
 
@@ -222,22 +207,17 @@ fn find(
     })
 }
 
-/// Dolphin has the GameCube's memory as a 32 MiB read and write mapping.
+/// Dolphin has the GameCube's memory as a 32 MiB read and write mapping. Another game's doesn't
+/// count, nor does another region's version of this one, which has everything somewhere else.
 fn find_mem1(process: &Process) -> Option<Address> {
     process.memory_ranges().find_map(|range| {
         let writable = MemoryRangeFlags::READ | MemoryRangeFlags::WRITE;
         let address = range.address().ok()?;
         (range.size().ok()? == MEM1_MAPPING
             && range.flags().ok()?.contains(writable)
-            && is_mem1(process, address))
+            && GAMECUBE.matches(|at, bytes| read(process, Some(address), at, bytes)))
         .then_some(address)
     })
-}
-
-fn is_mem1(process: &Process, address: Address) -> bool {
-    process
-        .read::<[u8; 4]>(address + 0x1C)
-        .is_ok_and(|magic| magic == GAMECUBE_MAGIC)
 }
 
 #[cfg(test)]

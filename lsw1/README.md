@@ -33,14 +33,14 @@ The defaults are for Any%.
 | All Levels, 100% | untick Darth Maul, tick A New Hope |
 | NG+ | tick **Only when New Game is chosen**, and **On the Ruin wrong warps** if you use them |
 | Free Play, single levels | tick **When a level is entered from the Diner** |
-| Minikit Rush, True Jedi Rush | tick **When the podrace countdown ends** and **Gunship Cavalry** |
+| Minikit Rush, True Jedi Rush | tick **When the podrace starts after its intro** and **Gunship Cavalry** |
 
 | Setting | Default | What it does |
 | --- | --- | --- |
 | **Start the timer** | | |
 | When New Game is chosen | on | Starts on the press. Loading a save doesn't start it |
 | When a level is entered from the Diner | off | Starts as the picture wipes to the level |
-| When the podrace countdown ends | off | Starts on Go |
+| When the podrace starts after its intro | off | In Replay Story, starts as the picture wipes from the intro to the track |
 | **Split** | | The end of every chapter always splits |
 | On every room of the Any% route | off | Each room splits once per visit to its chapter. Other routes, or going back a room, can split at the wrong time. Laps 2 and 3 of the podrace count as rooms |
 | On the Ruin wrong warps to the endings | off | The wrong warps from Ruin of the Jedi to the Episode I and II endings |
@@ -72,7 +72,7 @@ These rules come from the game's own code. [addresses.md](addresses.md) lists ea
 Both forms pass the same [scenarios](scenarios.txt) on simulated memory of all three versions. On running games:
 
 - **GameCube and Japanese PC in Podrace:** tested in game with LiveSplit One, and it works.
-- **PC patch 2:** the level, save slot and countdown addresses were checked in the running game. No full run yet.
+- **PC patch 2:** the level and save slot addresses were checked in the running game. No full run yet.
 - **Desktop LiveSplit:** `lsw1.asl` compiles for it, but hasn't had a run yet.
 
 ## Build
