@@ -74,6 +74,12 @@ impl Memory {
             ("playing", "0"),
             ("text", "0"),
             ("unbought", "49"),
+            ("restart", "-1"),
+            ("fade", "0"),
+            ("starting", "0"),
+            ("steps", "1000"),
+            ("world", "1"),
+            ("textloaded", "1"),
         ] {
             memory.set(key, value);
         }
@@ -123,6 +129,17 @@ impl Memory {
             }
             "text" => self.word(v.intro_text, value.parse::<f32>().unwrap().to_bits()),
             "unbought" => self.sell_all_but(int()),
+            "restart" | "fade" | "starting" | "steps" | "world" | "textloaded" => {
+                let Some(loads) = &v.loads else { return };
+                match key {
+                    "restart" => self.word(loads.restart, int()),
+                    "fade" => self.word(loads.fade, value.parse::<f32>().unwrap().to_bits()),
+                    "starting" => self.word(loads.starting, int()),
+                    "steps" => self.word(loads.steps, int()),
+                    "world" => self.word(loads.world, int()),
+                    _ => self.word(loads.text_loaded, int()),
+                }
+            }
             _ => panic!("{key}"),
         }
     }
@@ -183,6 +200,13 @@ fn scenarios() {
                     set(&mut settings, id, false);
                 } else if line == "run" {
                     phase = TimerState::Running;
+                } else if line == "loading" || line == "playing" {
+                    // GameCube is timed with its loads.
+                    let loading = line == "loading" && version.loads.is_some();
+                    let state = memory.state();
+                    assert_eq!(state.loading(), loading, "{}: {name}", version.name);
+                } else if line == "reopen" {
+                    engine = Engine::default();
                 } else if line == "stop" {
                     phase = TimerState::NotRunning;
                 } else {
@@ -382,6 +406,16 @@ fn addresses_match_the_asl() {
             .split("};")
             .next()
             .unwrap();
+        let loads = v.loads.iter().flat_map(|loads| {
+            [
+                ("restart", loads.restart),
+                ("fade", loads.fade),
+                ("starting", loads.starting),
+                ("steps", loads.steps),
+                ("world", loads.world),
+                ("textloaded", loads.text_loaded),
+            ]
+        });
         for (key, address) in [
             ("level", v.level),
             ("saveslot", v.save_slot),
@@ -391,7 +425,10 @@ fn addresses_match_the_asl() {
             ("levels", v.levels),
             ("introtext", v.intro_text),
             ("bought", v.bought),
-        ] {
+        ]
+        .into_iter()
+        .chain(loads)
+        {
             let entry = format!("{{ \"{key}\", 0x{address:X} }}");
             assert!(table.contains(&entry), "{name} {entry}");
         }

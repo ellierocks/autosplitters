@@ -113,6 +113,40 @@ pub(crate) struct State {
     pub(crate) intro_text: f32,
     /// Whether everything in the Diner's shop has been bought.
     pub(crate) shop_empty: bool,
+    /// The PC game's main loop. None on GameCube.
+    pub(crate) game_loop: Option<Loop>,
+}
+
+/// Where the PC game is in its main loop. It loads a level, prepares it, then steps it a frame at a
+/// time until there is a request or a restart and the picture has faded out.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Loop {
+    pub(crate) faded_out: bool,
+    /// The level is to start over.
+    pub(crate) restart: bool,
+    /// The level has loaded and is being prepared.
+    pub(crate) starting: bool,
+    /// The level has had its first step.
+    pub(crate) stepped: bool,
+    /// The legal screens and the texts after them are up, or the game has only just started.
+    pub(crate) boot_screens: bool,
+    /// The level behind a chapter's intro text has loaded, so START can end the text.
+    pub(crate) text_loaded: bool,
+}
+
+impl State {
+    /// Whether the game loads, which stops Game Time: whenever it isn't stepping a level. Two waits
+    /// inside that count, because they aren't loads: the intro text once START can end it, and the
+    /// screens when the game starts.
+    pub(crate) fn loading(&self) -> bool {
+        let Some(game) = self.game_loop else {
+            return false;
+        };
+        let leaving = (self.request != -1 || game.restart) && game.faded_out;
+        let text_waits = self.intro_text == INTRO_TEXT_FADE && game.text_loaded;
+        let booting = self.level == TITLE && !game.stepped && game.boot_screens;
+        (leaving || game.starting || !game.stepped) && !text_waits && !booting
+    }
 }
 
 /// The Diner and the title screen in the level table.

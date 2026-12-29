@@ -15,7 +15,7 @@ BEGIN {
 }
 /^state\(/ { next }
 /^[a-z][A-Za-z]* \{$/ {
-    print "public static dynamic " $1 "(dynamic old, dynamic current, dynamic vars, Process game, dynamic settings, ref double refreshRate) {"
+    print "public static dynamic " $1 "(dynamic old, dynamic current, dynamic vars, Process game, dynamic settings, ref double refreshRate, Fake.Timer timer) {"
     print "#line " NR + 1 " \"../../../lsw1/lsw1.asl\""
     inside = 1; next
 }

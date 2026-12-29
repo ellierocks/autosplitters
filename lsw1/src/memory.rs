@@ -3,7 +3,7 @@
 use asr::{Address, MemoryRangeFlags, Process};
 use core::mem::MaybeUninit;
 
-use crate::rules::State;
+use crate::rules::{Loop, State};
 
 /// Where a version keeps what the rules read.
 pub(crate) struct Version {
@@ -25,6 +25,18 @@ pub(crate) struct Version {
     /// What has been bought in the shop, one bit for each item: 64 for the hints, 64 for the
     /// characters and 16 for the extras.
     pub(crate) bought: u32,
+    /// What tells when the game loads. The GameCube game is timed with its loads.
+    pub(crate) loads: Option<Loads>,
+}
+
+/// Where a version keeps the state of its main loop. See [`Loop`].
+pub(crate) struct Loads {
+    pub(crate) restart: u32,
+    pub(crate) fade: u32,
+    pub(crate) starting: u32,
+    pub(crate) steps: u32,
+    pub(crate) world: u32,
+    pub(crate) text_loaded: u32,
 }
 
 pub(crate) const GAMECUBE: Version = Version {
@@ -38,6 +50,7 @@ pub(crate) const GAMECUBE: Version = Version {
     levels: 0x801D68E0,
     intro_text: 0x8040A654,
     bought: 0x803E0458,
+    loads: None,
 };
 pub(crate) const PATCH_2: Version = Version {
     name: "LEGO Star Wars (PC, patch 2)",
@@ -50,6 +63,14 @@ pub(crate) const PATCH_2: Version = Version {
     levels: 0x76C0E8,
     intro_text: 0x79ABF8,
     bought: 0x32D8A60,
+    loads: Some(Loads {
+        restart: 0x76A028,
+        fade: 0x7722E0,
+        starting: 0x32D85C0,
+        steps: 0x32D8AB4,
+        world: 0x77220C,
+        text_loaded: 0x7721F0,
+    }),
 };
 pub(crate) const JAPANESE: Version = Version {
     name: "LEGO Star Wars (PC, Japanese)",
@@ -62,6 +83,14 @@ pub(crate) const JAPANESE: Version = Version {
     levels: 0x76D0D8,
     intro_text: 0x798EB8,
     bought: 0x329C2E0,
+    loads: Some(Loads {
+        restart: 0x76B028,
+        fade: 0x7732D0,
+        starting: 0x329BE40,
+        steps: 0x329C334,
+        world: 0x7731FC,
+        text_loaded: 0x7731E0,
+    }),
 };
 
 const CUTSCENE_COUNT: u32 = 96;
@@ -106,6 +135,10 @@ impl Version {
             read(address, bytes.as_flattened_mut())?;
             Some(bytes.map(|bytes| self.word(bytes)))
         };
+        let fade = match &self.loads {
+            Some(loads) => f32::from_bits(word(loads.fade)?),
+            None => 0.0,
+        };
         // Before the request: a door's name changes just before the game requests a level.
         let mut door = [0; 16];
         read(self.door, &mut door)?;
@@ -114,6 +147,18 @@ impl Version {
             door[end..].fill(0);
         }
         let [level, request] = pair(self.level)?;
+        // In the order the game goes through them, so that a load has no gap.
+        let game_loop = match &self.loads {
+            Some(loads) => Some(Loop {
+                faded_out: fade >= 1.0,
+                restart: word(loads.restart)? as i32 != -1,
+                starting: word(loads.starting)? != 0,
+                stepped: word(loads.steps)? != 0,
+                boot_screens: word(loads.world)? == 0,
+                text_loaded: word(loads.text_loaded)? != 0,
+            }),
+            None => None,
+        };
         let [scene_playing, scene] = pair(self.scene)?;
         // A pointer that isn't set yet, or is left over, is no cutscene.
         let cutscene = || {
@@ -132,6 +177,7 @@ impl Version {
             cutscene: cutscene().unwrap_or(-1),
             intro_text: f32::from_bits(word(self.intro_text)?),
             shop_empty: self.shop_empty(read)?,
+            game_loop,
         })
     }
 
@@ -182,6 +228,11 @@ pub(crate) struct Game {
 impl Game {
     pub(crate) fn name(&self) -> &'static str {
         self.version.name
+    }
+
+    /// Whether starting this game again is a load. An emulator may close for other reasons.
+    pub(crate) fn is_pc(&self) -> bool {
+        self.version.loads.is_some()
     }
 
     pub(crate) fn poll(&self) -> Option<State> {
