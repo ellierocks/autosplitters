@@ -62,6 +62,9 @@ are for the Japanese exe unless they say otherwise.
 - **Nocuts Noships** (Podrace's 3.9) changes the level switch itself: when the requested level is an outro, a status
   screen or a vehicle chapter, it applies the rewards and loads the next chapter or the Diner instead. The request for
   the outro is held until then, so a chapter ends when the level changes to something else within a second of it.
+  Older versions (GameCube 2.2, PC 1.9.x) keep the status screens. They load 31 in place of 23 and 77 in place of 76,
+  or start 86, and request the status screen (32, 78 or 87) at once. The fastest real times are over two minutes, so
+  the end of a vehicle chapter only counts after 30 seconds in it.
 - **The shop** (`BuyShopItem`, GameCube `0x80147E3C`) sets a bit for each item bought, in the save data: 64 bits for the
   hints, 64 for the characters, then 16 for the extras. Its 13 hints cost 0 for the first five (`0x801E18C8`, Japanese
   `0x775890`), and only buying sets a bit. Its characters are entries 25 to 55 of the table at `0x801D53C8` (Japanese

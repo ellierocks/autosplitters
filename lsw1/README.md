@@ -75,7 +75,8 @@ Desktop LiveSplit doesn't let a script reset a finished run, so reset by hand af
   bought, whichever it is. The first five hints are free and don't count.
 - **Nocuts Noships** needs no setting. It goes straight from a chapter to the next one, without the outro and the status
   screen, and the chapter splits as it does. The vehicle chapters it skips don't split, so leave them out of your
-  splits.
+  splits. Older versions show the status screens and load the vehicle chapters for a moment, so a vehicle chapter
+  that ends within 30 seconds never splits. Playing one takes minutes.
 - **Podrace co-op** works. Its rollback replays the last few frames, so a value the game already had within the last
   second doesn't count as a change.
 
