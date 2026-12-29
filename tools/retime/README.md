@@ -27,38 +27,40 @@ Then go through `loads.html`, which shows the frames around every load, and corr
 leave a load out, change `start` and `end`, or add a line. `--from-csv loads.csv` in place of the search adds it up
 again. **A person has to do this for every run.** A marked load always needs a look.
 
-An hour of 720p60 takes about 2.5 minutes and 1 GB of memory on a fast PC. A 360p copy gives nearly the same
-result.
+An hour takes 3 minutes at 720p60 and up to 8 at 1080p60, and 1 GB of memory. Give `--start` for a run in a long stream.
+
+A find that is probably not a load has `no` in `use` and isn't counted.
 
 ## How it finds them
 
-The rules come from the game's code and memory ([`addresses.md`](../../lsw1/addresses.md)), so that the result is the
-same as the autosplitter's:
+The picture stands still while the game loads, and every load ends with a wipe over it. The times come from comparing
+videos with the game's memory, so that the result is what the autosplitter ([`addresses.md`](../../lsw1/addresses.md))
+would have removed:
 
 | Load | Starts | Ends |
 | --- | --- | --- |
-| Room of the same chapter | One game frame before the cut to the star field | First frame with any of the new picture |
-| Any other level | The old picture has wiped out | First frame with any of the new picture |
-| Before a crawl | The old picture has wiped out | "Press START" shows |
-| After a crawl | The crawl's text has faded, 0.16 s after the last of it is seen | First frame with any of the new picture |
-| New Game | The menu has wiped out | First frame of the Diner; the two icons are part of the load |
+| Room | One game frame before the last change of the old picture | First frame of the wipe |
+| Chapter | The old picture has wiped out | First frame of the wipe |
+| Before a crawl | The menu before it is gone | "Press START" shows |
+| After a crawl | 1 s after START was pressed, when the text has faded | First frame of the wipe |
+| New Game | The menu has wiped out | First frame of the wipe |
+| Diner | 0.12 s before its two icons | First frame of the wipe |
+| Title | "A long time ago..." starts to fade | First frame of the wipe |
+| Closed game | The window is gone, at most 10 s before the end | The first legal screen starts to fade in |
 
-The game doesn't draw while it loads, so the star field stands still and any change ends the load.
+A wipe within a level also stands still, for two frames, but starts at the edge of the screen. After a load it is
+already further. Where a level opens in black on black, the wipe's speed tells when it really began.
 
-## Checked against the game
+## Checked
 
-Six recordings, of the Japanese PC version (one at 30 fps, three at 60) and patch 2 in English (two at 60), with the
-loads read from the game's memory at the same time. The game was made to go to each level, not played:
+- **Against the game's memory:** six recordings, in which the game was made to go to each level. Rooms are off by 2 ms
+  on average, other loads by up to 0.03 s, and the title by up to 0.12 s. Small copies of four recordings are in
+  [`recordings`](recordings), and the tests run on them.
+- **On two real runs** of Any%, which have no memory to compare with. Both show all 17 crawls, and nearly the same rooms.
+  Every doubtful find was looked at.
 
-- Each recording has 9 to 29 loads that can be compared. Their total was within 0.05 s of the game's.
-- The length of a load is off by 5 ms or less on average, and by 41 ms at worst. The worst are New Game and the loads
-  around crawls.
-- Copies of three of them at 30 fps, 360p and 350 kbit/s were within 0.13 s, with the same average and 46 ms at worst.
-- If an average of 5 ms held for a run with 150 loads, that would be 0.75 s, so only real runs can show whether whole
-  runs are close enough. The settings were adjusted to these recordings, so real runs may do worse.
-
-**Not checked yet:** a real run, a slow PC, Podrace, and videos from YouTube or Twitch
-themselves. Don't retime for the leaderboard before new runs with Game Time agree:
+**Not checked yet:** a real run with Game Time, a slow PC, and Podrace. Don't retime for the leaderboard before new runs
+with Game Time agree:
 
 ```sh
 python3 retime.py new-run.mp4 --rta ... --splits new-run.lss
@@ -69,8 +71,9 @@ nothing extra.
 
 ## What it can't do
 
-- **Restarting the game.** The autosplitter removes up to 10 s of a closed game. Add that by hand.
-- **Doors that wait** for a load freeze the picture, which is part of the load. It is only marked, because a character
-  that stands still looks the same: set `start` to when the picture froze.
-- **Rooms that open in the dark** hide the end of the load. It is marked if it looks much longer than usual.
-- **Loads of 0.05 s,** when a fast PC restarts a room, are often missed.
+- **See when a closed game really closed.** The time is when its window went away. It is always marked: check it.
+- **See loads of 0.05 s or less.** They look like a wipe within a level. A fast PC has about ten of them in Any%, so it may
+  be missing up to 0.5 s.
+- **See rooms that open in the dark** reliably. Such a load is missed, or marked if it looks much longer than usual.
+- **See the game under an overlay.** Something that lights up during a load, like a stream alert or an input display, can hide
+  it.
