@@ -197,6 +197,10 @@ class Finder:
         self.empty = share < 0.004
         self.blank = self.dark & self.empty
         self.stars = self.dark & (share < 0.25)  # with a menu or text on them
+        # Without a game a recording shows black, or the logo of what starts the game. That is darker than the stars
+        # behind a status screen, which only the game's own loads are too.
+        stars = np.percentile(level[self.blank], 90) if self.blank.sum() > fps else 0
+        self.off = self.dark & (share < 0.08) & (level < (stars / 2 - 1 if stars > 6 else 0))
         edge = lit.copy()
         edge[:, 22:-28, 2:6] = False
         self.bare = self.dark & ~edge.any((1, 2))  # blank apart from the middle, where a load of the Diner shows icons
@@ -483,14 +487,20 @@ class Finder:
         if len(saved) and not any(lo + saved[-1] < w.first < legal for w in self.found):
             start = lo + int(saved[-1]) + 1  # the usual way: it was closed right after saving
         else:
-            start = legal
-            for x, y in reversed(runs(self.move[lo:legal] < 0.6)):  # nothing moves without a game, not even stars
+            start, quiet = legal, (self.move < 0.6) | self.off  # nothing moves without a game, not even stars
+            for x, y in reversed(runs(quiet[lo:legal])):
                 if y - x < 0.1 * f:
                     continue
                 if start - (lo + y) > (0.6 if start == legal else 0.35) * f:  # the new window may flicker first
                     break
                 start = lo + x
-            if (legal - start) / f < LONGEST_RESTART:
+            # A recording that goes black after the game's last wipe shows when the game went, whatever the desktop
+            # shows later. But if the picture stood still before that, the game may have gone earlier and left it.
+            last = max([w.first + 1 for w in self.found if w.first < legal] + [lo])
+            black = [last + x for x, y in runs(self.off[last:legal] & (self.move[last:legal] < 0.6)) if x and y - x >= f]
+            if black and not self.still[black[0] - round(0.2 * f) : black[0]].all():
+                start = min(start, black[0])
+            elif (legal - start) / f < LONGEST_RESTART:
                 note = ["it can't be seen when the game closed"]
         start = max(start / f - self.late + CLOSING, end - LONGEST_RESTART)
         return Load(start, end, "closed game", note) if start < end else None
@@ -736,7 +746,7 @@ def retime(video, a):
         x, y, cw, ch = found
         crop = f"{cw}:{ch}:{x}:{y}"
         told.append(f"Picture found at --crop {crop}")
-        if not 1.2 < cw / ch < 1.85:  # runners play in windows of many shapes
+        if not 1.2 < cw / ch < 2.4:  # runners play in windows of many shapes, from 5:4 to 21:9
             look.append(f"the picture found has an odd shape: {crop}")
     start, end, spread = a.start, a.end, 0.0
     if a.from_csv:

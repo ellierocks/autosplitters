@@ -24,6 +24,7 @@ An hour takes about 3 minutes at 720p60 and 1 GB of memory.
 ```sh
 python3 board.py runs.csv                         # every full-game PC run on speedrun.com
 python3 retime.py runs.csv --batch results --jobs 3
+python3 sheet.py runs.csv results/summary.csv loadless.csv   # a spreadsheet for the board
 ```
 
 `board.py --category Any%` takes one category. A run with several videos or none is left out and listed.
@@ -33,6 +34,9 @@ meanwhile. `--jobs` is how many are decoded at once, which is nearly all of the 
 has a line per run. A run to look at also gets a page with pictures of every load. Start the same command again to go on
 after a stop or to retry failures. YouTube may want a login: `--browser firefox` takes it from a browser, as in yt-dlp's
 `--cookies-from-browser`.
+
+`sheet.py` puts each result next to its run, by time without loads. It adds the time in whole seconds, the nearest, and
+marks a run whose margin reaches that of one above it, as the video can't tell which of the two was faster.
 
 The CSV can also be written by hand. It needs a `video` column with files or links, and takes `run` (a name), `rta`,
 `category`, `start`, `end`, `crop`, `game_fps` and `splits`.
@@ -76,7 +80,10 @@ Some things can't be seen, so they are estimated and widen the margin:
   runs: 24 ms if it starts at the edge of the screen, as most do within a level, and 43 ms if not.
 - **An intro text that wasn't found**, because the level opens on the same stars or an alert covers it, counts as much
   as the others in the run (`not seen`).
-- **A closed game** counts from 0.4 s after its window went, which is about when the game itself is gone.
+- **A closed game** counts from 0.4 s after its window went, which is about when the game itself is gone. That is
+  seen when the game was closed right after saving, or when the recording goes black after the game's last wipe. A
+  recording that shows the desktop instead is for a person to look at, unless nothing moved for the 10 s that count
+  at most.
 
 Finds that are probably not loads are listed, but not counted.
 
@@ -90,6 +97,9 @@ Finds that are probably not loads are listed, but not counted.
 - **29 real runs** from 2014 to 2026, from 22 minutes to two hours: 27 were Good, with a margin of 0.6 to 1.8 s
   (half of them under 1 s). The other two showed mistakes that are fixed since, and are Good now. One more video was
   gone.
+- **The 48 Any% personal bests** of December 2026, in one batch: 39 were Good, and a video was gone. Four of the others
+  had closed the game in a room and one played in a wide window, which is all seen now, except for one that showed the
+  desktop. Three show too few intro texts, under a chat box or in recordings from 2015, and stay for a person.
 - **Smaller videos:** 360p instead of 720p changed one of two runs by 0.7 s, so 720p it stays.
 - **Not checked:** a run on a runner's PC with the autosplitter's own Game Time next to it. This compares one, split by
   split:

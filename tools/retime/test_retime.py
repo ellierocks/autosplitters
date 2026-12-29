@@ -12,6 +12,7 @@ from pathlib import Path
 import numpy as np
 
 import retime
+import sheet
 from retime import H, W
 
 RNG = np.random.default_rng(1)
@@ -322,6 +323,34 @@ class Loads(unittest.TestCase):
         self.assertAlmostEqual(game.end, opened, delta=0.07)
         self.near(title, "title", fades, end, 0.05)
 
+    def test_game_closed_in_a_room(self):
+        """A recording goes black when the game is gone, darker than the stars, whatever the desktop shows after that."""
+        legal, text, gone = words(20, 100, BLACK), words(40, 60, BLACK, 10), np.zeros((H, W), np.float32)
+        for black, notes in ((2, []), (0, ["it can't be seen when the game closed"])):
+            with self.subTest(black=black):
+                v, room = Video(), scene()
+                v.show(STARS, 1.5)
+                v.wipe(room, STARS, 2.0, first=0.16)
+                v.play(room, 1)
+                closed = v.now + retime.CLOSING
+                v.show(gone, black)
+                desktop = v.now + retime.CLOSING
+                v.play(scene(), 2)
+                v.show(gone, 1)
+                opened = v.now
+                v.fade(gone, legal, 0.5)
+                v.show(legal, 3.2)
+                v.fade(legal, BLACK, 0.5)
+                v.fade(BLACK, text, 0.5)
+                v.show(text, 2)
+                v.fade(text, BLACK, 0.9)
+                v.show(BLACK, 0.2)
+                v.wipe(scene(), BLACK, 2.0, first=0.16)
+                (game,) = [l for l in v.loads() if l.kind == "closed game"]
+                self.assertEqual((game.use, game.notes), (True, notes))
+                self.assertAlmostEqual(game.start, closed if black else desktop + 2, delta=0.05)
+                self.assertAlmostEqual(game.end, opened, delta=0.07)
+
     def test_nothing_to_find(self):
         v = Video()
         v.show(scene(), 1)
@@ -453,3 +482,21 @@ class Lists(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Sheets(unittest.TestCase):
+    def test_sheet(self):
+        """By time without loads in each category, with whole seconds, and a mark where the margins overlap."""
+        runs = [dict(run=n, runner=n.upper(), date="2020-01-01", category=c, rta=t, video="v")
+                for n, c, t in (("a", "Any%", "3600"), ("b", "Any%", "3601.4"), ("c", "Any%", "3700"), ("d", "Any%", "3800"), ("e", "100%", "9000"))]
+        results = [dict(run=n, rta="", loads=l, margin=m, count="150", crop="", verdict=v, **{"without loads": t})
+                   for n, l, t, m, v in (("a", "30.00", "0:59:30.000", "0.8", "good"), ("b", "32.50", "0:59:28.900", "0.9", "good"),
+                                         ("c", "20.00", "1:01:40.500", "0.6", "9 intro texts instead of 17"), ("d", "", "", "", "failed: gone"))]
+        lines = sheet.sheet(runs, results)
+        self.assertEqual([(l["category"], l["runner"], l.get("place"), l["was"]) for l in lines],
+                         [("100%", "E", None, 1), ("Any%", "B", 1, 2), ("Any%", "A", 2, 1), ("Any%", "C", 3, 3), ("Any%", "D", None, 4)])
+        self.assertEqual([l.get("rounded") for l in lines], [None, "0:59:29", "0:59:30", "1:01:41", None])
+        self.assertEqual([l.get("order", "") for l in lines], ["", "", sheet.CLOSE, "", ""])
+        self.assertEqual([l["verdict"] for l in lines], ["not retimed", "good", "good", "9 intro texts instead of 17", "failed: gone"])
+        self.assertEqual(lines[1]["board time"], "1:00:01")
+        self.assertEqual(lines[1]["run"], "https://www.speedrun.com/lsw/runs/b")
