@@ -24,24 +24,33 @@ download the file for your timer from **Assets**.
 
 ## Settings
 
-The defaults are for Any%.
+The defaults are for Any%. This is what to change for the other categories on speedrun.com:
 
 | Category | Change from the defaults |
 | --- | --- |
-| Any% | nothing |
-| All Minikits | untick Darth Maul, tick Darth Vader |
-| All Levels, 100% | untick Darth Maul, tick A New Hope |
+| Any%, Glitchless, No OoB | nothing |
+| All Minikits | untick **Darth Maul**, tick **Darth Vader** |
+| All Levels, 100% | untick **Darth Maul**, tick **A New Hope** |
+| Free Play, full game | tick **When a level is entered from the Diner** |
+| Minikit Rush and True Jedi Rush, full game | tick **When the podrace starts after its intro** and **Gunship Cavalry** |
+| Episode RTA | tick **When START is pressed on the intro text**, and **Darth Vader** for Episode III |
+| Single levels in Story | tick **When START is pressed on the intro text** and **When a chapter's outro ends** |
+| Single levels in Free Play | tick **When START is pressed on the intro text** |
+| NoCut + NoShips | the same as for that category without it |
 | NG+ | tick **Only when New Game is chosen**, and **On the Ruin wrong warps** if you use them |
-| Free Play, single levels | tick **When a level is entered from the Diner** |
-| Minikit Rush, True Jedi Rush | tick **When the podrace starts after its intro** and **Gunship Cavalry** |
+
+If your run ends on another chapter, tick that one's final hit instead. Split by hand when a run ends on something other
+than a chapter: a purchase in 100% with the shop, Gonk%, Glass Tube% and Crash%. Start Gonk% by hand too.
 
 | Setting | Default | What it does |
 | --- | --- | --- |
 | **Start the timer** | | |
 | When New Game is chosen | on | Starts on the press. Loading a save doesn't start it |
+| When START is pressed on the intro text | off | Starts on the press, or when the text runs out |
 | When a level is entered from the Diner | off | Starts as the picture wipes to the level |
 | When the podrace starts after its intro | off | In Replay Story, starts as the picture wipes from the intro to the track |
 | **Split** | | The end of every chapter always splits |
+| When a chapter's outro ends, not when it starts | off | Splits as the outro's last picture freezes. The final hits then don't split |
 | On every room of the Any% route | off | Each room splits once per visit to its chapter. Other routes, or going back a room, can split at the wrong time. Laps 2 and 3 of the podrace count as rooms |
 | On the Ruin wrong warps to the endings | off | The wrong warps from Ruin of the Jedi to the Episode I and II endings |
 | **Split on the final hit** | | For the chapter your run ends on. It splits as the end cutscene starts instead of after it |
@@ -57,8 +66,10 @@ Desktop LiveSplit doesn't let a script reset a finished run, so reset by hand af
 
 ## How it splits
 
-- **Chapters** split when the game asks for the chapter's outro or its status screen. That is when the player loses
-  control, in Story and Free Play. A chapter splits once per visit, even if its final hit already split.
+- **Chapters** split when the game asks for the chapter's outro or its status screen, which is when the player loses
+  control. Five Story chapters have no outro level, so they split at their status screen: Droid Factory, Battle over
+  Coruscant, General Grievous, Kashyyyk and Ruin of the Jedi. A chapter splits once per visit, even if its final hit
+  already split.
 - **Final hits** split when the game starts the exact cutscene that the killing blow triggers. Free Play skips those
   cutscenes and goes straight to the status screen, so there the chapter's own split ends the run.
 - **Nocuts Noships** works. The vehicle chapters it skips don't split, so leave them out of your splits.
@@ -71,7 +82,8 @@ These rules come from the game's own code. [addresses.md](addresses.md) lists ea
 
 Both forms pass the same [scenarios](scenarios.txt) on simulated memory of all three versions. On running games:
 
-- **GameCube and Japanese PC in Podrace:** tested in game with LiveSplit One, and it works.
+- **GameCube and Japanese PC in Podrace:** tested in game with LiveSplit One, and it works. The Rush start and the
+  options for single levels are newer than that test.
 - **PC patch 2:** the level and save slot addresses were checked in the running game. No full run yet.
 - **Desktop LiveSplit:** `lsw1.asl` compiles for it, but hasn't had a run yet.
 

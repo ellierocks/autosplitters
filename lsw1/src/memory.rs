@@ -20,6 +20,8 @@ pub(crate) struct Version {
     pub(crate) cutscenes: u32,
     /// The level table, which the versions are told apart by.
     pub(crate) levels: u32,
+    /// The seconds left of the fade out of a chapter's intro text.
+    pub(crate) intro_text: u32,
 }
 
 pub(crate) const GAMECUBE: Version = Version {
@@ -31,6 +33,7 @@ pub(crate) const GAMECUBE: Version = Version {
     scene: 0x8040AFAC,
     cutscenes: 0x801DF4E0,
     levels: 0x801D68E0,
+    intro_text: 0x8040A654,
 };
 pub(crate) const PATCH_2: Version = Version {
     name: "LEGO Star Wars (PC, patch 2)",
@@ -41,6 +44,7 @@ pub(crate) const PATCH_2: Version = Version {
     scene: 0x32DCA68,
     cutscenes: 0x7687A0,
     levels: 0x76C0E8,
+    intro_text: 0x79ABF8,
 };
 pub(crate) const JAPANESE: Version = Version {
     name: "LEGO Star Wars (PC, Japanese)",
@@ -51,6 +55,7 @@ pub(crate) const JAPANESE: Version = Version {
     scene: 0x32A02E8,
     cutscenes: 0x7697A0,
     levels: 0x76D0D8,
+    intro_text: 0x798EB8,
 };
 
 const CUTSCENE_COUNT: u32 = 96;
@@ -115,6 +120,7 @@ impl Version {
             scene_playing: scene_playing != 0,
             scene,
             cutscene: cutscene().unwrap_or(-1),
+            intro_text: f32::from_bits(word(self.intro_text)?),
         })
     }
 

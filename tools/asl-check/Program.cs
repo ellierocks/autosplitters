@@ -100,7 +100,7 @@ public static class Program
             for (long at = 0; version.GameCube && at < 0x200000; at += 1) game.Memory[0x10000 + at] = 0;
             Word(version.At["levels"] + 123 * 0xA8 + 8, version.GameCube ? 0x80700000 : 0x700000);
             Write(version.GameCube ? 0x80700000 : 0x700000, Encoding.ASCII.GetBytes("Map\\Map_E\0"));
-            foreach (var word in "level=124 request=-1 slot=-1 door= scene=none playing=0".Split(' ')) Set(word);
+            foreach (var word in "level=124 request=-1 slot=-1 door= scene=none playing=0 text=0".Split(' ')) Set(word);
             Script.startup(null, null, vars, null, Settings, ref rate);
             Script.init(current, current, vars, game, Settings, ref rate);
             if (rate != 60) throw new Exception("refresh rate " + rate);
@@ -135,6 +135,7 @@ public static class Program
                     if (value == "") Write(version.At["door"], Encoding.ASCII.GetBytes("\0???????????????"));
                     Write(version.At["door"], Encoding.ASCII.GetBytes(value + "\0"));
                     break;
+                case "text": Word(version.At["introtext"], BitConverter.ToUInt32(BitConverter.GetBytes(float.Parse(value)), 0)); break;
                 case "playing": Word(version.At["scene"], number()); break;
                 case "scene":
                     if (value == "none") { Word(version.At["scene"] + 4, 0); break; }

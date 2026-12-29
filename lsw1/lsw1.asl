@@ -20,12 +20,16 @@ startup {
     settings.Add("start_options", true, "Start the timer");
     settings.Add("newgame", true, "When New Game is chosen", "start_options");
     settings.SetToolTip("newgame", "For full runs: Any%, All Minikits, 100% and NG+. Loading a save doesn't start it.");
+    settings.Add("introtext", false, "When START is pressed on the intro text", "start_options");
+    settings.SetToolTip("introtext", "For single levels and Episode RTA.");
     settings.Add("freeplay", false, "When a level is entered from the Diner", "start_options");
-    settings.SetToolTip("freeplay", "For Free Play and single levels. Starts as the picture wipes to the level.");
+    settings.SetToolTip("freeplay", "For full Free Play runs. Starts as the picture wipes to the level.");
     settings.Add("rushstart", false, "When the podrace starts after its intro", "start_options");
     settings.SetToolTip("rushstart", "For Minikit Rush and True Jedi Rush, in Replay Story. Starts as the picture wipes to the track.");
 
     settings.Add("split_options", true, "Split (the end of every chapter always does)");
+    settings.Add("outroend", false, "When a chapter's outro ends, not when it starts", "split_options");
+    settings.SetToolTip("outroend", "For single Story levels. The final hits below then don't split.");
     settings.Add("room", false, "On every room of the Any% route", "split_options");
     settings.SetToolTip("room", "Each room splits once per visit to its chapter. Laps 2 and 3 of the podrace count as rooms.");
     settings.Add("ruinwarp", false, "On the Ruin wrong warps to the endings (NG+)", "split_options");
@@ -45,21 +49,22 @@ startup {
 
     // Where each version keeps what the rules read.
     // level: the loaded level, then the requested one. scene: whether a cutscene is playing, then a
-    // pointer to it. cutscenes: the list of all cutscenes. levels: the level table.
+    // pointer to it. cutscenes: the list of all cutscenes. levels: the level table. introtext: the seconds left
+    // of the fade out of a chapter's intro text. It stays at 1 until START is pressed.
     vars.GameCube = new Dictionary<string, uint> {
         { "level", 0x804093AC }, { "saveslot", 0x80408234 }, { "door", 0x801DC964 },
         { "scene", 0x8040AFAC }, { "cutscenes", 0x801DF4E0 },
-        { "levels", 0x801D68E0 },
+        { "levels", 0x801D68E0 }, { "introtext", 0x8040A654 },
     };
     vars.Patch2 = new Dictionary<string, uint> {
         { "level", 0x771444 }, { "saveslot", 0x77C244 }, { "door", 0x79B0E0 },
         { "scene", 0x32DCA68 }, { "cutscenes", 0x7687A0 },
-        { "levels", 0x76C0E8 },
+        { "levels", 0x76C0E8 }, { "introtext", 0x79ABF8 },
     };
     vars.Japanese = new Dictionary<string, uint> {
         { "level", 0x772434 }, { "saveslot", 0x77BE74 }, { "door", 0x7993A0 },
         { "scene", 0x32A02E8 }, { "cutscenes", 0x7697A0 },
-        { "levels", 0x76D0D8 },
+        { "levels", 0x76D0D8 }, { "introtext", 0x798EB8 },
     };
 
     // Whether this version is the one running: its level table has the Diner's path.
@@ -173,7 +178,7 @@ startup {
     // A chapter's level ends when the game requests its status level (each chapter's
     // last level above) or an outro level that only leads there. The player loses control then.
     vars.Outros = new HashSet<int> { 5, 12, 21, 30, 31, 42, 59, 60, 74, 82, 95, 96 };
-    vars.EndsChapter = (Func<int, bool>)(request => vars.Outros.Contains(request)
+    vars.EndsChapter = (Func<int, bool, bool>)((request, outroend) => (!outroend && vars.Outros.Contains(request))
         || chapters.Any(c => c[1] == request));
 
     // The cutscenes that start on the final hit of a run, in the game's list of cutscenes. Darth
@@ -250,9 +255,9 @@ update {
     // name, then the requested level, then New Game's save slot.
     byte[] door = read(at["door"], 16);
     byte[] level = word(at["level"]), request = word(at["level"] + 4), saveslot = word(at["saveslot"]);
-    byte[] sceneplaying = word(at["scene"]), scene = word(at["scene"] + 4);
+    byte[] sceneplaying = word(at["scene"]), scene = word(at["scene"] + 4), introtext = word(at["introtext"]);
     if (level == null || request == null || saveslot == null || sceneplaying == null || scene == null
-        || door == null) {
+        || introtext == null || door == null) {
         // Emulation stopped: look for the game again.
         if (!gamecube || !vars.IsMem1(game, mem1)) {
             vars.Version = null;
@@ -269,6 +274,7 @@ update {
     current.saveslot = BitConverter.ToInt32(saveslot, 0);
     // The door the player last came through.
     current.door = Encoding.ASCII.GetString(door).Split('\0')[0];
+    current.introtext = BitConverter.ToSingle(introtext, 0);
     // Which cutscene is playing or, on GameCube, started last.
     current.sceneplaying = BitConverter.ToInt32(sceneplaying, 0) != 0;
     current.scene = BitConverter.ToUInt32(scene, 0);
@@ -309,6 +315,9 @@ update {
     // but keeps its slot.
     current.newgame = current.level == 124 && old.request != 123 && current.request == 123 && current.saveslot == -1;
 
+    // START is pressed on a chapter's intro text.
+    current.textleft = old.introtext == 1f && current.introtext < 1f;
+
     // The picture wipes to a level, which the game waits for before it takes the request away.
     if (old.level != current.level) vars.WipingFrom = old.level;
     int from = current.request == -1 ? vars.WipingFrom : -1;
@@ -326,13 +335,14 @@ update {
 
 start {
     return (settings["newgame"] && current.newgame)
+        || (settings["introtext"] && current.textleft)
         || (settings["freeplay"] && current.entered)
         || (settings["rushstart"] && current.racestarted);
 }
 
 split {
     int chapter = vars.ChapterOf(current.level), requested = vars.ChapterOf(current.request);
-    if (current.request != old.request && vars.EndsChapter(current.request) && vars.End(requested))
+    if (current.request != old.request && vars.EndsChapter(current.request, settings["outroend"]) && vars.End(requested))
         return true;
 
     if (settings["room"]) {
@@ -357,7 +367,7 @@ split {
         }
     }
 
-    if (current.scenestarted) {
+    if (current.scenestarted && !settings["outroend"]) {
         foreach (var end in (Dictionary<string, int[]>)vars.FinalHits)
             if (settings[end.Key] && end.Value.Contains((int)current.cutscene) && vars.End(chapter)) return true;
     }
