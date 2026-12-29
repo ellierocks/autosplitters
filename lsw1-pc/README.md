@@ -6,7 +6,7 @@ Japanese PC release under Wine or Windows.
 ## Install
 
 Download `lsw1_pc.wasm` from the newest `lsw1-pc-v*` tag on the
-[GitHub releases page](https://github.com/ellierocks767/autosplitters/releases)
+[GitHub releases page](https://github.com/ellierocks/autosplitters/releases)
 and load it in LiveSplit One's custom autosplitter setting. The release also
 includes `joey.asl`, the desktop reference for patch 2.
 
