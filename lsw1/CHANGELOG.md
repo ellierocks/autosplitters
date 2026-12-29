@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.6](https://github.com/ellierocks/autosplitters/compare/lsw1-v0.2.5...lsw1-v0.2.6) - 2026-12-29
+
+### Added
+
+- *(lsw1)* time single levels and Episode RTA by their rules ([#41](https://github.com/ellierocks/autosplitters/pull/41))
+
+### Fixed
+
+- *(lsw1)* start Rush runs after the podrace intro, and check the game first ([#39](https://github.com/ellierocks/autosplitters/pull/39))
+
+### Other
+
+- *(lsw1)* record the in-game tests in Podrace ([#38](https://github.com/ellierocks/autosplitters/pull/38))
+
 ## [0.2.5](https://github.com/ellierocks/autosplitters/compare/lsw1-v0.2.4...lsw1-v0.2.5) - 2026-12-29
 
 ### Added
