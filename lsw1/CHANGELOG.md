@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.8](https://github.com/ellierocks/autosplitters/compare/lsw1-v0.2.7...lsw1-v0.2.8) - 2026-12-29
+
+### Fixed
+
+- *(lsw1)* don't split at the vehicle levels older Nocuts versions skip ([#44](https://github.com/ellierocks/autosplitters/pull/44))
+
 ## [0.2.7](https://github.com/ellierocks/autosplitters/compare/lsw1-v0.2.6...lsw1-v0.2.7) - 2026-12-29
 
 ### Fixed
