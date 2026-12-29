@@ -121,6 +121,16 @@ class Loads(unittest.TestCase):
         (load,) = v.loads()
         self.assertEqual((load.kind, round(load.length, 3)), ("short", 0.025))
 
+    def test_very_short_at_30_fps(self):
+        """One still frame says less there. A wipe that starts at the edge is more likely one within a level."""
+        for first, length in ((0.015, 0.024), (0.06, 0.043)):
+            with self.subTest(first=first):
+                v = Video(30)
+                v.play(scene(), 1)
+                v.room(scene(), 0.034, first=first)
+                (load,) = v.loads()
+                self.assertEqual((load.kind, round(load.length, 3)), ("short", length))
+
     def test_running_timer(self):
         """A timer over the game changes in every frame, which must not hide that the game stands still."""
         v = Video()
@@ -178,6 +188,23 @@ class Loads(unittest.TestCase):
         first, second = v.loads()
         self.near(first, "before crawl", start, possible)
         self.near(second, "after crawl", gone, end)
+
+    def test_long_load_after_a_crawl(self):
+        """It is only in doubt if START was not seen to go away when the text began to fade."""
+        for shown in (True, False):
+            with self.subTest(shown=shown):
+                v, prompt = Video(), STARS.copy()
+                prompt[13:18, 68:92] = 200
+                v.show(words(30, 90), 1)
+                v.show(STARS, 0.5)
+                v.show(np.maximum(prompt, words(80, 100)) if shown else words(80, 100), 1)
+                v.fade(words(80, 100), STARS, 0.84)
+                v.show(STARS, 1.66)
+                v.wipe(scene(), STARS, 1.0, "b", first=0.04)
+                v.show(scene(), 1)
+                load = v.loads()[-1]
+                self.assertEqual((load.kind, round(load.length, 1)), ("after crawl", 1.5))
+                self.assertEqual(load.notes, [] if shown else [retime.UNSEEN])
 
     def test_crawl_after_a_menu(self):
         """What a menu shows where START comes later must not count, and the text may come a little before START."""
@@ -375,6 +402,7 @@ class Lists(unittest.TestCase):
     def test_margin(self):
         loads = [retime.Load(0, 1, "closed game"), retime.Load(2, 2.1, "room"), retime.Load(3, 9, "title", [], False)]
         self.assertAlmostEqual(retime.margin(loads, 60), 0.5, places=2)
+        self.assertAlmostEqual(retime.margin([retime.Load(0, 1, "after crawl", [retime.UNSEEN])], 60), 0.5)
         rooms = [retime.Load(t, t + 0.1, "room") for t in range(100)]
         self.assertAlmostEqual(retime.margin(rooms, 60), 0.4)
         self.assertAlmostEqual(retime.margin(rooms, 60, 110), 1.08, places=2)  # ten were not found

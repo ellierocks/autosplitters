@@ -42,6 +42,10 @@ BEFORE_NEW_GAME = 0.555  # from the timer's start to the end of the wipe that Ne
 LEGAL = 0.045  # from when the first legal screen starts to fade in to when it can be seen
 LONGEST_RESTART = 10.0
 CLOSING = 0.4  # from when the game's window is gone to when the game itself is, which is what the autosplitter sees
+UNSEEN = "START was not seen to go away, so an overlay may hide some of the text, whose time then counts as a load"
+# What a wipe after one still frame of a 30 fps video took on average in 60 fps videos of the same runs: one that
+# starts at the edge of the screen, as most do within a level, and one that is further in, as after a load.
+SHORT = 0.024, 0.043
 SLOW = 0.015  # what three still frames of a 30 fps video show too much
 STARTING = 6.90  # from the first legal screen to the title's load
 FILM = 4.4, 6.2  # how much longer that is with NVIDIA's film
@@ -113,15 +117,18 @@ def find_picture(path, w, h, begin, end):
     It is the biggest area that looks different at most moments. A layout stays the same, and a list of splits in it
     only moves now and then."""
     pw = 480
+    # The nearest picture that is complete by itself is enough, and any other takes all those before it. But a video
+    # only has one every few seconds.
+    near = ["-skip_frame", "nokey", "-noaccurate_seek"] if end - begin > 1600 else []
     ph = round(h * pw / w / 2) * 2
 
     def frame(t):
-        cmd = ["ffmpeg", "-v", "error", "-ss", f"{t:.2f}", "-i", path, "-an", "-frames:v", "1", "-vf",
-               f"scale={pw}:{ph}:flags=area,format=gray", "-f", "rawvideo", "-"]
+        cmd = ["ffmpeg", "-v", "error", "-threads", "1", *near, "-ss", f"{t:.2f}", "-i", path, "-an", "-frames:v", "1",
+               "-vf", f"scale={pw}:{ph}:flags=area,format=gray", "-f", "rawvideo", "-"]
         out = subprocess.run(cmd, capture_output=True).stdout
         return np.frombuffer(out, np.uint8).reshape(ph, pw) if len(out) == pw * ph else None
 
-    with ThreadPoolExecutor(4) as pool:
+    with ThreadPoolExecutor(6) as pool:
         shots = [s for s in pool.map(frame, np.linspace(begin, end, 162)[1:-1]) if s is not None]
     if len(shots) < 20:
         return None
@@ -201,7 +208,7 @@ class Finder:
         corners = np.abs(LEVEL[rows[:, 10:21, [0, 1, 6, 7]]] - level[:, None, None]) > 8  # twice what stars differ
         corners = corners.sum(1) > 3
         always = corners[self.blank].mean(0) > 0.5 if self.blank.any() else False  # something drawn over the game
-        self.icons = self.dark & (corners & ~always).any(1)  # a menu has them there, which may hide them from lit
+        self.icons = self.dark & (corners & np.logical_not(always)).any(1)  # a menu has them there, which may hide them from lit
         self.game_fps = game_fps or self.guess_fps(self.move, fps)
         self.late = max(0.0, 1 / fps - 1 / 60) / 2  # a change waits for the video's next frame
 
@@ -419,18 +426,21 @@ class Finder:
         return min(start, until - 2 * frame)
 
     def crawl(self, a, after):
-        """The two moments between which the crawl whose text has faded by frame a, after frame after, can be skipped."""
+        """The two moments between which the crawl whose text has faded by frame a, after frame after, can be skipped.
+
+        And whether START went away just when the text began to fade, which shows that both were seen right."""
         f = self.fps
         skipped = a / f - self.late + CRAWL_TEXT - CRAWL_FADE
         menu = np.flatnonzero(self.icons[after:a])  # a word of it may look the same
         after += int(menu[-1]) + 1 if len(menu) else 0
         shown = after + np.flatnonzero(self.prompt[after:a])
         if not len(shown):
-            return skipped, skipped  # START was pressed as soon as it worked
+            return skipped, skipped, False  # START was pressed as soon as it worked
         gone = (shown[-1] + 1) / f - self.late
         group = np.flatnonzero(np.diff(shown) > f)  # it blinks
         first = shown[group[-1] + 1] if len(group) else shown[0]
-        return first / f - self.late, gone if abs(gone - skipped) < 0.06 else skipped
+        seen = abs(gone - skipped) < 0.06
+        return first / f - self.late, gone if seen else skipped, seen
 
     def legal(self, a, title):
         """The first frame that shows the legal screen before the title that starts to load at that time, or None.
@@ -489,7 +499,7 @@ class Finder:
         f, frame, found, last = self.fps, 1 / self.game_fps, [], 0
         textless, self.found = [], self.wipes()
         for w in self.found:
-            b, before = w.first, last
+            b, before, doubt = w.first, last, False
             end, last = b / f - self.late, b
             if b / f - w.zero < 0.025:
                 end += 1 / f  # a load leaves the wipe further than this, but compression can show a little of it early
@@ -500,7 +510,8 @@ class Finder:
                 n = self.back(self.still, b) - 1  # the last picture before the load
                 still = (b - n) / f
                 if w.speed == 1 and still < 2.5 * frame:  # half of the longest load that looks like this
-                    found.append(Load(end - max(1.5 * frame, 1 / f), end, "short"))
+                    length = 1.5 * frame if f > 50 else SHORT[int(b / f - w.zero > 1 / 60)]
+                    found.append(Load(end - length, end, "short"))
                     continue
                 if w.speed == 2 or still < 2.5 * frame or still + b / f - w.zero < 3.8 * frame + 1 / f - 1 / 60:
                     continue  # the picture goes away, or changes within a level: both are still play
@@ -529,7 +540,7 @@ class Finder:
                             found.append(closed)
                     new = [(start, end, "title" if how == "fade" else "chapter")]
             else:
-                a, ready = self.back(self.blank, b), None
+                a, ready, seen = self.back(self.blank, b), None, False
                 start, how = self.went_blank(a, b)
                 if how == "fade" and self.icons[max(0, a - round(0.4 * f)) : a].any():
                     start, how = start - CUT - frame, "cut"  # that was a status screen, not the text
@@ -537,13 +548,14 @@ class Finder:
                 low = a + 3 + np.flatnonzero((self.moves[a + 3 : b - 2, 11:].max((1, 2)) / 16 > 1))
                 faded = low[-1] / f + CRAWL_TEXT - CRAWL_FADE if len(low) > 2 else 0  # what the bottom shows of the text
                 if how == "fade":
-                    ready, skipped = self.crawl(a, before)
+                    ready, skipped, seen = self.crawl(a, before)
+                    sure = sure or seen
                     k = round((ready + self.late) * f)
                     dark = np.flatnonzero(self.blank[max(0, k - round(f)) : k])
                     if len(dark):  # the text may show a little before START does
                         k = max(0, k - round(f)) + int(dark[-1]) + 1
                 elif len(flash) and end - start > CRAWL_FADE - 0.1:  # START was pressed before the text came
-                    k = max(0, a - 4) + int(flash[-1]) + 1
+                    k, seen = max(0, a - 4) + int(flash[-1]) + 1, True
                     skipped = min(max(k / f - self.late, faded), end - CRAWL_FADE)
                     k = self.back(self.prompt, k)
                     ready = min(k / f - self.late, skipped)
@@ -562,18 +574,16 @@ class Finder:
                     new = [(start, end, "room")]
                 else:
                     new = [(min(start, ready), ready, "before crawl"), (min(skipped + CRAWL_FADE, end), end, "after crawl")]
+                    doubt = not seen
             why = "" if sure else "probably not a load, so it is not counted"
             found += [Load(*l, [why] if why else [], not why) for l in new]
+            if doubt and found[-1].use and found[-1].length > 0.5:
+                found[-1].notes.append(UNSEEN)
         diners = [l.start for l in found if l.kind == "Diner"]
         for one, two in list(zip(found[:-1], found[1:])):
             if one.start in textless and any(0 < t - two.end < 70 for t in diners):  # an episode's ending has no text
                 one.kind, one.end = "room", two.end
                 found.remove(two)
-        if f < 50:  # some of these are wipes within a level, about as many in every run
-            short = [l for l in found if l.kind == "short"]
-            wipes = len(short) + sum(l.kind == "room" and l.use for l in found)
-            for l in short:
-                l.start = l.end - 0.065 * max(0, 1 - 0.1 * wipes / len(short))
         for kind in {l.kind for l in found if l.use}:
             same = [l for l in found if l.kind == kind and l.use]
             usual = float(np.median([l.length for l in same]))
@@ -631,8 +641,8 @@ def margin(loads, fps, usual=0):
     kinds, used = {}, [l for l in loads if l.use]
     for l in used:
         off = l.length / (1 if fps > 50 else 2) if l.kind == "short" else max(0.25, l.length / 5) if l.kind == "not seen" else each.get(l.kind, 0.03)
-        if l.kind == "after crawl" and l.length > 0.5:
-            off = l.length / 2  # an overlay may hide the text, and then its time counts as a load
+        if UNSEEN in l.notes:
+            off = l.length / 2
         kinds[l.kind] = kinds.get(l.kind, 0) + off
     kinds["missing"] = 0.1 * max(0, usual - len(used))
     return sum(off * off for off in kinds.values()) ** 0.5
@@ -734,7 +744,10 @@ def retime(video, a):
     else:
         begin = max(0.0, start - 5) if start is not None else 0.0
         stop = end or (start + a.rta if start is not None and a.rta else length)
-        finder = Finder(*profiles(video, fps, crop, begin, stop + 3 - begin), fps, a.game_fps)
+        seen = profiles(video, fps, crop, begin, stop + 3 - begin)
+        if a.row:
+            print(DECODED, flush=True)
+        finder = Finder(*seen, fps, a.game_fps)
         loads = [replace(l, start=l.start + begin, end=l.end + begin) for l in finder.loads()]
         if not a.game_fps:
             told.append(f"The game seems to run at {finder.game_fps} fps" if fps >= 50 else
@@ -808,6 +821,7 @@ def download(url, folder, browser):
     return os.path.join(folder, files[0])
 
 
+DECODED = "decoded"  # what a run of a batch says when it has read its video
 COLUMNS = ["run", "rta", "loads", "without loads", "margin", "count", "crop", "verdict"]
 
 
@@ -830,23 +844,59 @@ def batch(path, out, a):
         with open(summary, newline="") as f:
             rows = {r["run"]: r for r in csv.DictReader(f) if r["verdict"] and not r["verdict"].startswith("failed")}
 
-    def one(job):
+    space = threading.Semaphore(a.jobs + 4)  # videos on the disk
+    decoding = threading.Semaphore(a.jobs)  # nearly all of the work, and all that takes every thread
+
+    def fetch(job):
+        """The video of a run and a folder to delete after, or why there is none."""
+        space.acquire()
+        if not job["video"].startswith(("https://", "http://")):
+            return os.path.join(base, job["video"]), None
+        folder = tempfile.TemporaryDirectory(dir=out, prefix=".video-")
+        try:
+            return download(job["video"], folder.name, a.browser), folder
+        except OSError as e:
+            return e, folder
+
+    def measure(job, video):
         n = name(job)
-        with tempfile.TemporaryDirectory(dir=out, prefix=".video-") as folder:
-            cmd = [sys.executable, os.path.abspath(__file__), "", "--row", "--limit", str(a.limit),
-                   "--csv", os.path.join(out, n + ".csv"), "--report", os.path.join(out, n + ".html")]
-            for key in ("rta", "start", "end", "crop", "game_fps", "category", "splits"):
-                if value := (job.get(key) or "").strip():
-                    cmd += ["--" + key.replace("_", "-"), os.path.join(base, value) if key == "splits" else value]
+        cmd = [sys.executable, os.path.abspath(__file__), video, "--row", "--limit", str(a.limit),
+               "--csv", os.path.join(out, n + ".csv"), "--report", os.path.join(out, n + ".html")]
+        for key in ("rta", "start", "end", "crop", "game_fps", "category", "splits"):
+            if value := (job.get(key) or "").strip():
+                cmd += ["--" + key.replace("_", "-"), os.path.join(base, value) if key == "splits" else value]
+        decoding.acquire()
+        busy, line = True, ""
+        with tempfile.TemporaryFile("w+") as errors, \
+                subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=errors, text=True) as p:
             try:
-                link = job["video"].startswith(("https://", "http://"))
-                cmd[2] = download(job["video"], folder, a.browser) if link else os.path.join(base, job["video"])
-                done = subprocess.run(cmd, capture_output=True, text=True)
-                if done.returncode:
-                    raise OSError((done.stderr.strip().splitlines() or ["no reason given"])[-1])
-                row = json.loads(done.stdout.splitlines()[-1])
-            except OSError as e:
-                row = [""] * 6 + [f"failed: {e}"]
+                for line in p.stdout:
+                    if busy and line.strip() == DECODED:  # the next video can start, as the rest is quick
+                        decoding.release()
+                        busy = False
+            finally:
+                if busy:
+                    decoding.release()
+            errors.seek(0)
+            if p.wait():
+                raise OSError((errors.read().strip().splitlines() or ["no reason given"])[-1])
+        try:
+            return json.loads(line)
+        except ValueError:
+            raise OSError("it gave no result") from None
+
+    def one(job, fetched):
+        n, (video, folder) = name(job), fetched.result()
+        try:
+            if isinstance(video, OSError):
+                raise video
+            row = measure(job, video)
+        except OSError as e:
+            row = [""] * 6 + [f"failed: {e}"]
+        finally:
+            if folder:
+                folder.cleanup()
+            space.release()
         with lock:
             rows[n] = dict(zip(COLUMNS, [n, *map(str, row)]))
             with open(summary, "w", newline="") as f:
@@ -855,8 +905,9 @@ def batch(path, out, a):
                 w.writerows(rows[x] for x in names if x in rows)
             print(f"{n}: " + (f"{row[2]} without loads, give or take {row[3]} s, " if row[2] else "") + row[-1], flush=True)
 
-    with ThreadPoolExecutor(a.jobs) as pool:
-        list(pool.map(one, [j for j in jobs if name(j) not in rows]))
+    with ThreadPoolExecutor(3) as fetchers, ThreadPoolExecutor(a.jobs + 2) as pool:  # the next ones download meanwhile
+        todo = [(j, fetchers.submit(fetch, j)) for j in jobs if name(j) not in rows]
+        list(pool.map(lambda t: one(*t), todo))
     verdicts = [r["verdict"] for r in rows.values()]
     print(f"{verdicts.count('good')} of {len(jobs)} runs are good, the others are for a person to look at")
     return any(v.startswith("failed") for v in verdicts)
