@@ -132,20 +132,23 @@ pub(crate) struct Loop {
     pub(crate) boot_screens: bool,
     /// The level behind a chapter's intro text has loaded, so START can end the text.
     pub(crate) text_loaded: bool,
+    /// The player went through a door before the room behind it had loaded, which stops the game,
+    /// and the fade out with it.
+    pub(crate) frozen: bool,
 }
 
 impl State {
-    /// Whether the game loads, which stops Game Time: whenever it isn't stepping a level. Two waits
-    /// inside that count, because they aren't loads: the intro text once START can end it, and the
+    /// Whether the game loads, which stops Game Time: whenever it isn't playing a level. Two waits
+    /// inside that count, because they aren't loads: the intro text from when START can end it until it has faded out, and the
     /// screens when the game starts.
     pub(crate) fn loading(&self) -> bool {
         let Some(game) = self.game_loop else {
             return false;
         };
         let leaving = (self.request != -1 || game.restart) && game.faded_out;
-        let text_waits = self.intro_text == INTRO_TEXT_FADE && game.text_loaded;
+        let text_shown = self.intro_text > 0.0 && game.text_loaded;
         let booting = self.level == TITLE && !game.stepped && game.boot_screens;
-        (leaving || game.starting || !game.stepped) && !text_waits && !booting
+        (game.frozen || leaving || game.starting || !game.stepped) && !text_shown && !booting
     }
 }
 

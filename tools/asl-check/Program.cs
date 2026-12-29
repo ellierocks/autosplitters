@@ -46,7 +46,9 @@ namespace Fake
         }
     }
 
-    public class Timer { public bool IsGameTimePaused; }
+    public enum TimerPhase { NotRunning, Running, Ended, Paused }
+
+    public class Timer { public bool IsGameTimePaused; public TimerPhase CurrentPhase; }
 
     public class Settings
     {
@@ -105,7 +107,7 @@ public static class Program
             for (long at = 0; version.GameCube && at < 0x200000; at += 1) game.Memory[0x10000 + at] = 0;
             Word(version.At["levels"] + 123 * 0xA8 + 8, version.GameCube ? 0x80700000 : 0x700000);
             Write(version.GameCube ? 0x80700000 : 0x700000, Encoding.ASCII.GetBytes("Map\\Map_E\0"));
-            foreach (var word in "level=124 request=-1 slot=-1 door= scene=none playing=0 text=0 unbought=49 restart=-1 fade=0 starting=0 steps=1000 world=1 textloaded=1".Split(' ')) Set(word);
+            foreach (var word in "level=124 request=-1 slot=-1 door= scene=none playing=0 text=0 unbought=49 restart=-1 fade=0 starting=0 steps=1000 world=1 textloaded=1 nextroom=-1 doorwaits=0".Split(' ')) Set(word);
             Script.startup(null, null, vars, null, Settings, ref rate, null);
             Script.init(current, current, vars, game, Settings, ref rate, timer);
             if (rate != 60) throw new Exception("refresh rate " + rate);
@@ -160,6 +162,7 @@ public static class Program
                     }
                     break;
                 case "restart": case "starting": case "steps": case "world": case "textloaded":
+                case "nextroom": case "doorwaits":
                     if (!version.GameCube) Word(version.At[parts[0]], number());
                     break;
                 case "fade": if (!version.GameCube) Word(version.At["fade"], BitConverter.ToUInt32(BitConverter.GetBytes(float.Parse(value)), 0)); break;
@@ -171,10 +174,34 @@ public static class Program
         /// update the script in between.
         public void Reopen()
         {
-            Script.exit(null, null, vars, null, Settings, ref rate, timer);
-            if (!Timed("loading")) throw new Exception("Game Time after the game closed");
+            timer.CurrentPhase = Running ? Fake.TimerPhase.Running : Fake.TimerPhase.NotRunning;
+            // It only stops Game Time for so long, unless the game is found again.
+            dynamic script = vars;
+            script.MaxRestart = 50;
+            Close(true);
+            System.Threading.Thread.Sleep(300);
+            if (timer.IsGameTimePaused) throw new Exception("closing the game stops Game Time for good");
+            Close(true);
+            Script.init(current, current, vars, game, Settings, ref rate, timer);
+            System.Threading.Thread.Sleep(300);
+            if (!Timed("loading")) throw new Exception("Game Time went on before the game's first screen");
+            timer.IsGameTimePaused = false;
+            timer.CurrentPhase = Fake.TimerPhase.NotRunning;
+            Script.update(current, current, vars, game, Settings, ref rate, timer);
+            Close(false);
+            timer.CurrentPhase = Fake.TimerPhase.Running;
+            script.MaxRestart = 10000;
+            Script.init(current, current, vars, game, Settings, ref rate, timer);
+            Script.update(current, current, vars, game, Settings, ref rate, timer);
+            Close(true);
             current = new ExpandoObject();
             Script.init(current, current, vars, game, Settings, ref rate, timer);
+        }
+
+        private void Close(bool stops)
+        {
+            Script.exit(null, null, vars, null, Settings, ref rate, timer);
+            if (timer.IsGameTimePaused != (stops && !version.GameCube)) throw new Exception("Game Time after the game closed");
         }
 
         /// One update, in LiveSplit's order.

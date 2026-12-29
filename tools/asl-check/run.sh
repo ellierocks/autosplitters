@@ -10,7 +10,7 @@ awk '
 BEGIN {
     print "using System; using System.Collections.Generic; using System.Diagnostics; using System.Dynamic;"
     print "using System.IO; using System.Linq; using System.Text; using System.Threading;"
-    print "using Process = Fake.Process; using Stopwatch = Fake.Stopwatch; using MemPageType = Fake.MemPageType;"
+    print "using Process = Fake.Process; using Stopwatch = Fake.Stopwatch; using MemPageType = Fake.MemPageType; using TimerPhase = Fake.TimerPhase;"
     print "public static class Script {"
 }
 /^state\(/ { next }

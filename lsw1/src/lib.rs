@@ -13,11 +13,17 @@ mod memory;
 mod rules;
 
 use asr::{
-    future::{next_tick, retry},
+    future::next_tick,
     settings::Gui,
     timer::{self, TimerState},
 };
 use rules::{Action, Engine, Settings, TICKS_PER_SECOND};
+
+/// How many seconds closing the PC game can stop Game Time for. Without a limit it would be a break
+/// that isn't timed.
+const MAX_RESTART: u32 = 10;
+/// How often a closed PC game is looked for, each second.
+const RESTART_RATE: u32 = 10;
 
 asr::async_main!(stable);
 asr::panic_handler!();
@@ -26,10 +32,24 @@ async fn main() {
     let mut settings = Settings::register();
     // Looking for the game is slow while Dolphin runs another one, but once a PC game has closed, its
     // next start has to be found before its first screen.
-    let mut search_rate = 1.0;
+    let mut restart_ticks = 0u32;
     loop {
-        asr::set_tick_rate(search_rate);
-        let game = retry(memory::attach).await;
+        let game = loop {
+            asr::set_tick_rate(if restart_ticks > 0 {
+                RESTART_RATE.into()
+            } else {
+                1.0
+            });
+            if let Some(game) = memory::attach() {
+                break game;
+            }
+            next_tick().await;
+            if restart_ticks == 1 {
+                time_game(false, true);
+            }
+            restart_ticks = restart_ticks.saturating_sub(1);
+        };
+        restart_ticks = 0;
         asr::print_message(game.name());
         asr::set_tick_rate(TICKS_PER_SECOND.into());
         let mut engine = Engine::default();
@@ -57,11 +77,10 @@ async fn main() {
             }
             next_tick().await;
         }
-        search_rate = 1.0;
         if game.is_pc() {
             // Closing the game and starting it again is a load, until its first screen.
             time_game(true, timed);
-            search_rate = 10.0;
+            restart_ticks = MAX_RESTART * RESTART_RATE;
         }
     }
 }

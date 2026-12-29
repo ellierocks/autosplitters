@@ -11,7 +11,8 @@
 # closes the game and starts it again; Game Time must be stopped in between. The PC game's loop has
 # `restart`, whether the level is to start over, `fade`, how far the picture has faded out, `starting`,
 # whether the level is being prepared, `steps`, how many steps it has had, `world`, 0 while the legal
-# screens are up, and `textloaded`, whether START can end the intro text.
+# screens are up, `textloaded`, whether START can end the intro text, `nextroom`, the room that loads
+# behind the current one, and `doorwaits`, whether a door waits for it.
 
 == New Game starts, and holding its request doesn't start again
 1 request=123 => start
@@ -529,14 +530,14 @@ run
 2 level=1 fade=1
 playing
 
-== waiting for START on the intro text counts once the level has loaded
+== the intro text counts from when the level has loaded until it has faded out
 run
 1 level=0 text=1 textloaded=0 steps=0
 loading
 10 textloaded=1
 playing
 0.5 text=0.5
-loading
+playing
 0.5 text=0
 loading
 1 steps=1
@@ -562,3 +563,22 @@ playing
 loading
 1 steps=1
 playing
+
+== a door freezes the game until the room behind it has loaded
+run
+5 level=1 nextroom=2
+playing
+1 request=2 doorwaits=1
+loading
+0.5 nextroom=-1
+playing
+0.1 fade=1
+loading
+
+== the fade out counts while the next level still loads
+run
+5 level=4 nextroom=5
+1 request=5 fade=0.5
+playing
+0.1 fade=1
+loading
