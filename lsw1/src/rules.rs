@@ -26,9 +26,10 @@ pub(crate) struct Settings {
     /// For Free Play and single levels. Starts as the picture wipes to the level.
     #[default = false]
     pub(crate) freeplay: bool,
-    /// When the podrace countdown ends
+    /// When the podrace starts after its intro
     ///
-    /// For Minikit Rush and True Jedi Rush. Starts on Go.
+    /// For Minikit Rush and True Jedi Rush, in Replay Story. Starts as the picture wipes to the
+    /// track.
     #[default = false]
     pub(crate) rushstart: bool,
 
@@ -93,19 +94,16 @@ pub(crate) struct State {
     pub(crate) scene: u32,
     /// Its index in the game's list of cutscenes, -1 for none.
     pub(crate) cutscene: i32,
-    /// The seconds left before the podrace starts. Only means something on its track.
-    pub(crate) countdown: f32,
 }
 
 /// The Diner and the title screen in the level table.
 pub(crate) const DINER: i32 = 123;
 const TITLE: i32 = 124;
-/// The first part of the podrace track, where the race starts.
+/// The podrace's intro, and the first part of its track.
+const PODRACE_INTRO: core::ops::RangeInclusive<i32> = PODRACE..=26;
 const PODRACE_TRACK: i32 = 27;
-/// The countdown starts at 3 seconds.
-const COUNTDOWN_START: core::ops::RangeInclusive<f32> = 2.5..=3.0;
 
-/// Story chapters as level-table index ranges (the table at 0x801D68EC, 0xA8 bytes per
+/// Story chapters as level-table index ranges (the table at 0x801D68E0, 0xA8 bytes per
 /// level): each runs from its `_Intro` to its `_Status` level. Room splits re-arm
 /// whenever the loaded level moves to another chapter (or out of them, to the hub,
 /// an ending or the title).
@@ -360,10 +358,8 @@ pub(crate) struct Engine {
     /// The chapter whose end has split in this visit. Its final hit, outro and status screen
     /// can all come after each other, and only the first counts.
     ended: Option<i32>,
-    /// A chapter is loading from the Diner.
-    entering: bool,
-    /// The podrace countdown is running.
-    counting: bool,
+    /// The level the game is leaving, until the picture wipes to the new one.
+    leaving: Option<i32>,
 }
 
 impl Engine {
@@ -387,8 +383,12 @@ impl Engine {
             && old.request != DINER
             && cur.request == DINER
             && cur.save_slot == -1;
-        let entered = self.level_entered(old, cur);
-        let race_started = self.race_started(cur);
+        // The picture wipes to a level.
+        let from = self.wiped_from(old, cur);
+        let entered = from == Some(DINER) && chapter.is_some();
+        // Later laps come from the other parts of the track.
+        let race_started =
+            from.is_some_and(|from| PODRACE_INTRO.contains(&from)) && cur.level == PODRACE_TRACK;
         let start =
             (s.newgame && new_game) || (s.freeplay && entered) || (s.rushstart && race_started);
         let reset = if s.ngplus {
@@ -413,23 +413,17 @@ impl Engine {
         }
     }
 
-    /// The picture wipes to a chapter that was entered from the Diner.
-    fn level_entered(&mut self, old: &State, cur: &State) -> bool {
+    /// Which level the picture wipes from, on the tick it does. The game waits for that before it
+    /// takes the request away.
+    fn wiped_from(&mut self, old: &State, cur: &State) -> Option<i32> {
         if old.level != cur.level {
-            self.entering = old.level == DINER && chapter_of(cur.level).is_some();
+            self.leaving = Some(old.level);
         }
-        let entered = self.entering && cur.request == -1;
-        self.entering &= !entered;
-        entered
-    }
-
-    fn race_started(&mut self, cur: &State) -> bool {
-        // The value means nothing until the track has set it to 3 seconds.
-        self.counting = cur.level == PODRACE_TRACK
-            && (self.counting || COUNTDOWN_START.contains(&cur.countdown));
-        let started = self.counting && cur.countdown <= 0.0;
-        self.counting &= !started;
-        started
+        if cur.request == -1 {
+            self.leaving.take()
+        } else {
+            None
+        }
     }
 
     fn split(&mut self, s: &Settings, old: &State, cur: &State) -> bool {
@@ -451,7 +445,9 @@ impl Engine {
         if final_hit && scene_started(old, cur) && self.end(chapter_of(cur.level)) {
             return true;
         }
+        // The game also forgets the door when it loads the status screen, after the chapter ended.
         s.ruinwarp
+            && self.ended != Some(RUIN)
             && door_is(&old.door, RUIN_WARP_DOOR)
             && door_is(&cur.door, b"")
             && ![DINER, TITLE].contains(&cur.request)

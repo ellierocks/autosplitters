@@ -22,8 +22,8 @@ startup {
     settings.SetToolTip("newgame", "For full runs: Any%, All Minikits, 100% and NG+. Loading a save doesn't start it.");
     settings.Add("freeplay", false, "When a level is entered from the Diner", "start_options");
     settings.SetToolTip("freeplay", "For Free Play and single levels. Starts as the picture wipes to the level.");
-    settings.Add("rushstart", false, "When the podrace countdown ends", "start_options");
-    settings.SetToolTip("rushstart", "For Minikit Rush and True Jedi Rush. Starts on Go.");
+    settings.Add("rushstart", false, "When the podrace starts after its intro", "start_options");
+    settings.SetToolTip("rushstart", "For Minikit Rush and True Jedi Rush, in Replay Story. Starts as the picture wipes to the track.");
 
     settings.Add("split_options", true, "Split (the end of every chapter always does)");
     settings.Add("room", false, "On every room of the Any% route", "split_options");
@@ -45,28 +45,40 @@ startup {
 
     // Where each version keeps what the rules read.
     // level: the loaded level, then the requested one. scene: whether a cutscene is playing, then a
-    // pointer to it. cutscenes: the list of all cutscenes. podrace: points to the podrace's state,
-    // which has the seconds before the start at countdown. levels: the level table.
+    // pointer to it. cutscenes: the list of all cutscenes. levels: the level table.
     vars.GameCube = new Dictionary<string, uint> {
         { "level", 0x804093AC }, { "saveslot", 0x80408234 }, { "door", 0x801DC964 },
         { "scene", 0x8040AFAC }, { "cutscenes", 0x801DF4E0 },
-        { "podrace", 0x80409C94 }, { "countdown", 0xB000 }, { "levels", 0x801D68EC },
+        { "levels", 0x801D68E0 },
     };
     vars.Patch2 = new Dictionary<string, uint> {
         { "level", 0x771444 }, { "saveslot", 0x77C244 }, { "door", 0x79B0E0 },
         { "scene", 0x32DCA68 }, { "cutscenes", 0x7687A0 },
-        { "podrace", 0x79C50C }, { "countdown", 0xAF80 }, { "levels", 0x76C0E8 },
+        { "levels", 0x76C0E8 },
     };
     vars.Japanese = new Dictionary<string, uint> {
         { "level", 0x772434 }, { "saveslot", 0x77BE74 }, { "door", 0x7993A0 },
         { "scene", 0x32A02E8 }, { "cutscenes", 0x7697A0 },
-        { "podrace", 0x79A7C8 }, { "countdown", 0xAF80 }, { "levels", 0x76D0D8 },
+        { "levels", 0x76D0D8 },
     };
 
-    // Dolphin has the GameCube's memory as a 32 MiB mapping, with the disc's magic at 0x1C.
+    // Whether this version is the one running: its level table has the Diner's path.
+    vars.IsVersion = (Func<Process, Dictionary<string, uint>, bool>)((process, version) => {
+        var pointer = process.ReadBytes(new IntPtr((long)version["levels"] + 123 * 0xA8 + 8), 4);
+        if (pointer == null) return false;
+        var path = process.ReadBytes(new IntPtr(BitConverter.ToInt32(pointer, 0)), 10);
+        return path != null && Encoding.ASCII.GetString(path) == "Map\\Map_E\0";
+    });
+    // The same for the GameCube version, which Dolphin has in a 32 MiB mapping. Another game's doesn't
+    // count, nor does another region's version of this one, which has everything somewhere else.
     vars.IsMem1 = (Func<Process, IntPtr, bool>)((process, mem1) => {
-        var magic = process.ReadBytes(mem1 + 0x1C, 4);
-        return magic != null && BitConverter.ToUInt32(magic, 0) == 0x3D9F33C2;
+        var pointer = process.ReadBytes(mem1 + (int)(vars.GameCube["levels"] - 0x80000000 + 123 * 0xA8 + 8), 4);
+        if (pointer == null) return false;
+        Array.Reverse(pointer);
+        uint address = BitConverter.ToUInt32(pointer, 0);
+        if (address < 0x80000000 || address >= 0x81800000) return false;
+        var path = process.ReadBytes(mem1 + (int)(address - 0x80000000), 10);
+        return path != null && Encoding.ASCII.GetString(path) == "Map\\Map_E\0";
     });
     vars.FindMem1 = (Func<Process, IntPtr>)(process => {
         foreach (var page in process.MemoryPages(true))
@@ -74,14 +86,6 @@ startup {
                 && vars.IsMem1(process, page.BaseAddress))
                 return page.BaseAddress;
         return IntPtr.Zero;
-    });
-
-    // Whether this PC version is the one running: its level table has the Diner's path.
-    vars.IsVersion = (Func<Process, Dictionary<string, uint>, bool>)((process, version) => {
-        var pointer = process.ReadBytes(new IntPtr((long)version["levels"] + 123 * 0xA8 + 8), 4);
-        if (pointer == null) return false;
-        var path = process.ReadBytes(new IntPtr(BitConverter.ToInt32(pointer, 0)), 10);
-        return path != null && Encoding.ASCII.GetString(path) == "Map\\Map_E\0";
     });
 
     // Story chapters as level-table index ranges (the game's level table), each from its
@@ -242,9 +246,11 @@ update {
         return bytes;
     };
 
-    // The save slot is read after the request, as New Game sets it just after that.
+    // In the order the game changes them, so that none is seen without the one before it: a door's
+    // name, then the requested level, then New Game's save slot.
+    byte[] door = read(at["door"], 16);
     byte[] level = word(at["level"]), request = word(at["level"] + 4), saveslot = word(at["saveslot"]);
-    byte[] sceneplaying = word(at["scene"]), scene = word(at["scene"] + 4), door = read(at["door"], 16);
+    byte[] sceneplaying = word(at["scene"]), scene = word(at["scene"] + 4);
     if (level == null || request == null || saveslot == null || sceneplaying == null || scene == null
         || door == null) {
         // Emulation stopped: look for the game again.
@@ -273,11 +279,6 @@ update {
         long offset = (long)BitConverter.ToUInt32(header, 0) - at["cutscenes"];
         if (offset >= 0 && offset < 96 * 0x40 && offset % 0x40 == 0) current.cutscene = (int)(offset / 0x40);
     }
-    // The seconds left before the podrace starts. Only means something on its track.
-    current.countdown = 0f;
-    var podrace = word(at["podrace"]);
-    var countdown = podrace == null ? null : word(BitConverter.ToUInt32(podrace, 0) + at["countdown"]);
-    if (countdown != null) current.countdown = BitConverter.ToSingle(countdown, 0);
 
     // The first sample after attaching or reopening a game has no previous frame.
     if (!vars.HasSample) vars.LastSeen.Clear();
@@ -293,8 +294,7 @@ update {
         vars.Taken = new HashSet<int>();
         vars.Laps = 0;
         vars.Ended = -1;
-        vars.Entering = false;
-        vars.Counting = false;
+        vars.WipingFrom = -1;
         return false;
     }
 
@@ -309,17 +309,14 @@ update {
     // but keeps its slot.
     current.newgame = current.level == 124 && old.request != 123 && current.request == 123 && current.saveslot == -1;
 
-    // The picture wipes to a chapter that was entered from the Diner.
-    if (old.level != current.level) vars.Entering = old.level == 123 && chapter != -1;
-    current.entered = vars.Entering && current.request == -1;
-    if (current.entered) vars.Entering = false;
-
-    // The first part of the podrace track (27) sets the countdown to 3 seconds. Until then it means
-    // nothing.
-    vars.Counting = current.level == 27
-        && (vars.Counting || (current.countdown >= 2.5f && current.countdown <= 3f));
-    current.racestarted = vars.Counting && current.countdown <= 0f;
-    if (current.racestarted) vars.Counting = false;
+    // The picture wipes to a level, which the game waits for before it takes the request away.
+    if (old.level != current.level) vars.WipingFrom = old.level;
+    int from = current.request == -1 ? vars.WipingFrom : -1;
+    if (from != -1) vars.WipingFrom = -1;
+    // To a chapter, from the Diner.
+    current.entered = from == 123 && chapter != -1;
+    // To the first part of the podrace track, from the intro. Later laps come from its other parts.
+    current.racestarted = from >= 23 && from <= 26 && current.level == 27;
 
     // A cutscene started since the last update. Nocuts Noships ends one on its first frame, so it
     // may never be seen playing; the pointer to it still changes.
@@ -366,8 +363,9 @@ split {
     }
 
     // The wrong warps to the Episode I and II endings leave Ruin through this door, and the door
-    // they go to has no name.
-    return settings["ruinwarp"] && old.door == "door_to_archive" && current.door == ""
+    // they go to has no name. The game also forgets the door when it loads the status screen, after
+    // this chapter (105) has ended.
+    return settings["ruinwarp"] && vars.Ended != 105 && old.door == "door_to_archive" && current.door == ""
         && current.request != 123 && current.request != 124;
 }
 
