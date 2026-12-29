@@ -1,5 +1,7 @@
 """Draws loads the way the game shows them and checks that they are found: python3 -m unittest discover tools/retime"""
 import io
+import shutil
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -154,6 +156,28 @@ class Loads(unittest.TestCase):
         self.assertEqual(v.loads(), [])
 
 
+class Automatic(unittest.TestCase):
+    def test_game_frame_rate(self):
+        for game in (60, 30):
+            v = Video()
+            v.play(scene(), 2)
+            if game == 30:
+                v.frames[1::2] = v.frames[::2]
+            moves = retime.movement(np.stack(v.frames).astype(np.uint8))[0]
+            self.assertEqual(retime.Finder.guess_fps(moves, 60), game)
+        self.assertEqual(retime.Finder.guess_fps(moves, 30), 60)
+
+    @unittest.skipUnless(shutil.which("ffmpeg"), "needs ffmpeg")
+    def test_picture_in_a_layout(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = str(Path(d) / "layout.mkv")
+            graph = "life=s=640x480:r=10:mold=10:ratio=0.5:seed=1,boxblur=8,trim=duration=30[g];color=gray:s=1280x720:r=10:d=30[b];[b][g]overlay=600:100"
+            subprocess.run(["ffmpeg", "-v", "error", "-filter_complex", graph, "-c:v", "mjpeg", path], check=True)
+            got = retime.find_picture(path, 1280, 720, 30)
+            for found, real in zip(got, (600, 100, 640, 480)):
+                self.assertAlmostEqual(found, real, delta=8)
+
+
 class Lists(unittest.TestCase):
     def test_edited_csv(self):
         with tempfile.TemporaryDirectory() as d:
@@ -167,6 +191,8 @@ class Lists(unittest.TestCase):
     def test_only_inside_the_run(self):
         got = retime.within([retime.Load(0, 2), retime.Load(3, 4), retime.Load(9, 12)], 1, 10)
         self.assertEqual([l.length for l in got], [1, 1, 1])
+        marked = [retime.Load(t, t + n, "room", ["look"]) for t, n in ((0, 0.5), (0.5, 0), (5, 0), (11, 1))]
+        self.assertEqual(retime.within(marked, 1, 10), [marked[2]])
 
     def test_splits(self):
         time = lambda ident, real, game: f'<Time id="{ident}"><RealTime>{real}</RealTime><GameTime>{game}</GameTime></Time>'

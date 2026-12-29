@@ -116,8 +116,9 @@ Both forms pass the same [scenarios](scenarios.txt) on simulated memory of all t
   screens are newer than that test.
 - **PC patch 2:** the level and save slot addresses were checked in the running game. No full run yet.
 - **Load removal:** `lsw1_wasm.wasm` stopped and went on where it should on the Japanese PC game: New Game, intro text, a
-  room, a restarted room, a door that waits for a load, and closing the game. On patch 2 only the addresses were
-  checked. No full run yet, and nothing in Podrace or desktop LiveSplit.
+  room, a restarted room, a door that waits for a load, and closing the game. On patch 2 the
+  values it reads were logged in the running game, and the loads they give match a video of it: New Game, intro texts,
+  rooms and going back to the Diner. No full run yet, and nothing in Podrace or desktop LiveSplit.
 - **Desktop LiveSplit:** `lsw1.asl` compiles for it, but hasn't had a run yet.
 
 ## Build

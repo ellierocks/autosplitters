@@ -91,6 +91,9 @@ are for the Japanese exe unless they say otherwise.
   starts (`0x4536CF`) and set when it is done (`0x453635`, `0x453657`). START only counts from then on (`0x45385F`).
 - **The legal screens** (`0x48E8E0`) set the level pointer to 0 before the first one fades in (`0x48E96F`, patch 2
   `0x48ECD3`) and put it back after the last text (`0x48F08B`, patch 2 `0x48F3ED`).
+- **Saving and loading a file** are not loads. "Saving game..." and "Loading game..." and their results each show for
+  a fixed 1.5 seconds, counted down by 1/60 a frame (GameCube `0x80408C3C` and its neighbours, Japanese `0x4FDD99` to
+  `0x4FDEC3`), and a save is 532 bytes. The level that loads after a file is a load like any other.
 - **Not used for loads:** `0x2C022E8` in patch 2, which older load removers read, is how the picture is cleared before
   drawing (written in `0x408960`). It is also set when nothing loads, and not for all of a load.
 - **Outro cutscenes:** the code that handles each boss's death queues these. In Free Play it skips them and

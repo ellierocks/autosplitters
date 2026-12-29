@@ -6,6 +6,7 @@ import base64
 import csv
 import html
 import json
+import os
 import subprocess
 import sys
 import xml.etree.ElementTree as ET
@@ -16,14 +17,15 @@ import numpy as np
 
 H, W = 120, 160  # the game picture is reduced to this
 RB, CB = 8, 4  # row profiles are taken in RB columns bands, column profiles in CB row bands
-TRIM = 4  # lines ignored at each side, where a crop is rarely exact
+TRIM = 6  # lines ignored at each side, where a crop is rarely exact
 SPEEDS = (1.0, 2.0)  # screens per second: room to room, and everything else
 GAIN = 4  # profiles are stored as uint8 * GAIN; brighter than 63 saturates, which is still "not blank"
 
 # When the picture begins to change, measured against the game's memory (see README.md).
 WIPE_OUT = 0.030
-TEXT = 0.155
+TEXT = 0.160  # the last of the crawl's fade is too dark to see
 CUT = 0.002
+BEFORE_NEW_GAME = 0.555  # from the timer's start to the end of the wipe that New Game starts with
 
 
 @dataclass
@@ -82,18 +84,67 @@ def profiles(path, fps, crop, begin, length):
     return np.concatenate(rows), np.concatenate(cols), np.concatenate(moves)
 
 
+def find_picture(path, w, h, length):
+    """The game's picture in the video, as (x, y, width, height): the biggest area where the picture changes.
+
+    A black bar of the game counts as soon as a load shows the star field in it. The layout around it stays still."""
+    pw = 480
+    ph = round(h * pw / w / 2) * 2
+
+    def frame(t):
+        cmd = ["ffmpeg", "-v", "error", "-ss", f"{t:.2f}", "-i", path, "-an", "-frames:v", "1", "-vf",
+               f"scale={pw}:{ph}:flags=area,format=gray", "-f", "rawvideo", "-"]
+        out = subprocess.run(cmd, capture_output=True).stdout
+        return np.frombuffer(out, np.uint8).reshape(ph, pw) if len(out) == pw * ph else None
+
+    with ThreadPoolExecutor(4) as pool:
+        shots = [s for s in pool.map(frame, np.linspace(0, length, 162)[1:-1]) if s is not None]
+    if len(shots) < 20:
+        return None
+    v = np.stack(shots).astype(np.float32)
+    # Typical change, so that something that covers the video for a moment, like an intro, doesn't count.
+    change = np.percentile(np.abs(v - np.median(v, 0)), 75, axis=0) > 3
+    best = None
+    x0, x1, y0, y1 = 0, pw, 0, ph
+    for _ in range(8):  # narrow the columns and rows in turn until they stay the same
+        cols = runs(change[y0:y1].mean(0) > 0.5)
+        if not cols:
+            return None
+        x0, x1 = max(cols, key=lambda r: r[1] - r[0])
+        rows = runs(change[:, x0:x1].mean(1) > 0.5)
+        if not rows:
+            return None
+        y0, y1 = max(rows, key=lambda r: r[1] - r[0])
+        if best == (x0, x1, y0, y1):
+            break
+        best = (x0, x1, y0, y1)
+    k = w / pw
+    x, y = round(x0 * k), round(y0 * k)
+    return x, y, min(round((x1 - x0) * k), w - x), min(round((y1 - y0) * k), h - y)
+
+
 def runs(mask):
     edge = np.flatnonzero(np.diff(np.concatenate(([0], mask.astype(np.int8), [0]))))
     return [(int(a), int(b)) for a, b in zip(edge[::2], edge[1::2])]
 
 
 class Finder:
-    def __init__(self, rows, cols, moves, fps, game_fps=60):
-        self.fps, self.n, self.game_fps = fps, len(rows), game_fps
+    def __init__(self, rows, cols, moves, fps, game_fps=None):
+        self.fps, self.n = fps, len(rows)
+        self.game_fps = game_fps or self.guess_fps(moves, fps)
         self.rows, self.cols, self.moves = rows, cols, moves
         self.late = max(0.0, 1 / fps - 1 / 60) / 2  # a change waits for the video's next frame
         parts = [self.scan(rows[i : i + 4096]) for i in range(0, self.n, 4096)]
         self.blank, self.bare = (np.concatenate(p) for p in zip(*parts))
+
+    @staticmethod
+    def guess_fps(moves, fps):
+        """A game at 30 fps shows every picture twice in a video at 60. A slower video can't tell, so 60 then."""
+        if fps < 50:
+            return 60
+        moving = moves > 0.5
+        near = np.convolve(moving, np.ones(6), "same") >= 3  # something moves around this time
+        return 30 if near.any() and moving[near].mean() < 0.65 else 60
 
     @staticmethod
     def scan(rows):
@@ -173,21 +224,13 @@ class Finder:
         k = int(np.argmax(hit))
         return a + k if hit[k : k + 2].all() else None
 
-    def text_gone(self, a, back):
-        """When crawl text that is fading has gone, for a blank starting at a."""
-        f = self.fps
-        lo = max(0, a - round(1.4 * f))
-        d = np.maximum(np.abs(self.rows[lo : a + 1, 26:-TRIM].astype(np.float32) - back[0][26:-TRIM]) / GAIN - 0.75, 0).sum((1, 2))
-        full = np.percentile(d, 90)
-        if full < 40:
-            return None
-        part = np.arange(max(0, len(d) - 1 - round(0.4 * f)), len(d))
-        part = part[d[part] > 0.03 * full]
-        if len(part) < 0.15 * f:
-            return None
-        slope, base = np.polyfit((lo + part) / f, d[part] / full, 1)
-        gone = -base / slope if slope < -0.5 else 0
-        return gone if abs(gone - a / f) < 0.1 else None
+    def text_before(self, a, back):
+        """Whether crawl text has just faded, for a blank starting at a."""
+        part = self.rows[max(0, a - round(0.5 * self.fps)) : max(0, a - round(0.2 * self.fps)), 26:-TRIM]
+        if not len(part):
+            return False
+        d = np.maximum(np.abs(part.astype(np.float32) - back[0][26:-TRIM]) / GAIN - 0.75, 0).sum((1, 2))
+        return bool(np.median(d) > 40)
 
     def shown(self, k, back):
         """Whether frame k shows any of the picture: a line that is clearly not the star field."""
@@ -225,18 +268,20 @@ class Finder:
             first = next(((x, y) for x, y in spans if x == a), (a, b))
             last = next(((x, y) for x, y in spans if y == b), (a, b))
             notes, cut, still, back, tail = [], False, 0.0, self.background(*first), self.background(*last)
-            text = self.text_gone(a, back) if in_crawl else None
-            q, t = self.wipe(max(0, a - round(1.15 * f)), min(a + 3, self.n), back, -1)
-            if text is not None:
-                start, kind = text + TEXT, "after crawl"
-            elif q > 0.25:
-                start, kind = (min(a + 3, self.n) - 1) / f - t + WIPE_OUT, "load"
-            elif in_crawl:
-                continue  # the prompt blinking or the text not up yet
+            if in_crawl:
+                if self.wipe(max(b - 3, a), min(b + round(1.15 * f), self.n), tail, 1)[0] <= 0.25:
+                    continue  # the prompt blinks, or the text is not up yet
+                start, kind = a / f - self.late + TEXT, "after crawl"
+                if not self.text_before(a, back):
+                    notes.append("did not see the crawl's text fade")
             else:
-                start, kind = a / f - self.late - CUT - 1 / self.game_fps, "room"
-                cut = True
-                still = self.still(a)
+                q, t = self.wipe(max(0, a - round(1.15 * f)), min(a + 3, self.n), back, -1)
+                if q > 0.25:
+                    start, kind = (min(a + 3, self.n) - 1) / f - t + WIPE_OUT, "load"
+                else:
+                    start, kind = a / f - self.late - CUT - 1 / self.game_fps, "room"
+                    cut = True
+                    still = self.still(a)
             at = self.prompt(max(a, b - 2), min(b + 3, self.n), tail)
             q, t = self.wipe(max(b - 3, a), min(b + round(1.15 * f), self.n), tail, 1)
             if at is not None and q < 0.4:
@@ -302,8 +347,9 @@ def read_csv(path):
 
 def within(loads, begin, end):
     """The parts of the loads that are inside the run."""
-    cut = [Load(max(l.start, begin), min(l.end, end), l.kind, l.notes) for l in loads]
-    return [l for l in cut if l.end > l.start or (l.notes and begin <= l.start <= end)]
+    # One that could not be measured has no length, but still has to be looked at.
+    inside = [l for l in loads if l.end > begin and l.start < end or begin <= l.start == l.end <= end]
+    return [Load(max(l.start, begin), min(l.end, end), l.kind, l.notes) for l in inside]
 
 
 def split_loads(path):
@@ -351,48 +397,115 @@ def write_report(path, video, crop, loads, summary):
         f.write("\n".join(out) + "</table>\n")
 
 
+def retime(video, a):
+    """Everything for one run: (loads, summary lines, crop, numbers for the batch table)."""
+    if not os.path.exists(video):
+        sys.exit(f"there is no {video}")
+    w, h, fps, length = probe(video)
+    fps, crop, told = a.fps or fps, a.crop, []
+    if not crop and not a.from_csv:
+        found = find_picture(video, w, h, length)
+        if not found:
+            sys.exit("could not find the game's picture, give --crop")
+        x, y, cw, ch = found
+        crop = f"{cw}:{ch}:{x}:{y}"
+        shape = min((4 / 3, 16 / 9), key=lambda r: abs(cw / ch - r))
+        odd = abs(cw / ch - shape) > 0.06
+        told.append(f"Picture found at --crop {crop}" + (", which is an odd shape: check it" if odd else ""))
+    start, end = a.start, a.end
+    if a.from_csv:
+        loads = read_csv(a.from_csv)
+    else:
+        begin = max(0.0, start - 5) if start is not None else 0.0
+        stop = end or (start + a.rta if start is not None and a.rta else length)
+        finder = Finder(*profiles(video, fps, crop, begin, stop + 3 - begin), fps, a.game_fps)
+        loads = [Load(l.start + begin, l.end + begin, l.kind, l.notes) for l in finder.loads()]
+        if not a.game_fps:
+            told.append(f"The game seems to run at {finder.game_fps} fps" if fps >= 50 else
+                        "Took the game's frame rate as 60, which a 30 fps video can't show")
+    if start is None:
+        games = [l for l in loads if l.kind == "New Game"]
+        if a.rta:  # a reset before the run also has a New Game
+            games = [l for l in games if l.start - BEFORE_NEW_GAME + a.rta <= length + 1]
+        if games:
+            start = games[-1].start - BEFORE_NEW_GAME
+            told.append(f"The run starts with New Game at {clock(start)}" + (f", the last of {len(games)}" if len(games) > 1 else ""))
+        else:
+            start = 0.0
+            told.append("No New Game found, so everything from the video's start counts: check --start")
+    end = end or (start + a.rta if a.rta else length)
+    loads = within(loads, start, end)
+    removed, rta, marked = sum(l.length for l in loads), a.rta or end - start, sum(bool(l.notes) for l in loads)
+    told += [f"Real time {clock(rta)}, loads {removed:.3f} s, without loads {clock(rta - removed)}",
+             f"{len(loads)} loads, {marked} to check by hand"]
+    if a.splits:
+        at = start
+        splits = split_loads(a.splits)
+        for name, real, truth in splits:
+            mine = sum(l.length for l in within(loads, at, at + real))
+            told.append(f"{name}: video {mine:.3f} s, autosplitter {truth:.3f} s, difference {mine - truth:+.3f} s")
+            at += real
+        told.append(f"Difference over the run: {removed - sum(t for *_, t in splits):+.3f} s")
+    return loads, told, crop, [clock(rta), f"{removed:.3f}", clock(rta - removed), len(loads), marked]
+
+
+def batch(path, out, a):
+    """Retimes every line of a CSV with a video column, and rta, start, end, crop, game_fps and splits if known."""
+    os.makedirs(out, exist_ok=True)
+    with open(path, newline="") as f:
+        jobs = list(csv.DictReader(f))
+    base = os.path.dirname(os.path.abspath(path))
+    names = [os.path.splitext(os.path.basename(j["video"]))[0] for j in jobs]
+    if len(set(names)) < len(names):
+        sys.exit("two videos have the same name, which their reports would share")
+
+    def one(job, name):
+        cmd = [sys.executable, os.path.abspath(__file__), os.path.join(base, job["video"]), "--row",
+               "--csv", os.path.join(out, name + ".csv"), "--report", os.path.join(out, name + ".html")]
+        for key in ("rta", "start", "end", "crop", "game_fps", "splits"):
+            if value := (job.get(key) or "").strip():
+                cmd += ["--" + key.replace("_", "-"), os.path.join(base, value) if key == "splits" else value]
+        done = subprocess.run(cmd, capture_output=True, text=True)
+        row = json.loads(done.stdout.splitlines()[-1]) if done.returncode == 0 else [""] * 5
+        print(f"{name}: " + (f"{row[2]} without loads, {row[4]} to check" if done.returncode == 0 else "failed"), flush=True)
+        return [name, *row, "" if done.returncode == 0 else (done.stderr.strip().splitlines() or ["failed"])[-1]]
+
+    with ThreadPoolExecutor(a.jobs) as pool:
+        rows = list(pool.map(one, jobs, names))
+    with open(os.path.join(out, "summary.csv"), "w", newline="") as f:
+        csv.writer(f).writerows([["run", "rta", "loads", "without loads", "count", "to check", "problem"], *rows])
+    return any(r[-1] for r in rows)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("video")
-    ap.add_argument("--crop", help="the game's picture as WIDTH:HEIGHT:X:Y in the video, with its own black bars")
-    ap.add_argument("--start", type=seconds, default=0.0, help="when the run starts in the video")
+    ap.add_argument("video", help="a video, or with --batch a CSV of them")
+    ap.add_argument("--rta", type=seconds, help="the run's time on the board; the run then ends that long after its start")
+    ap.add_argument("--start", type=seconds, help="when the run starts in the video (default: found by New Game)")
     ap.add_argument("--end", type=seconds, help="when the run ends in the video")
-    ap.add_argument("--rta", type=seconds, help="the run's time on the board (default: --end minus --start)")
+    ap.add_argument("--crop", help="the game's picture as WIDTH:HEIGHT:X:Y, with its own black bars (default: found)")
     ap.add_argument("--fps", type=float, help="the video's frame rate, if it is not found right")
-    ap.add_argument("--game-fps", type=float, default=60, help="the frame rate the game ran at (default 60)")
+    ap.add_argument("--game-fps", type=float, help="the frame rate the game ran at (default: found, or 60)")
     ap.add_argument("--csv", help="write the loads here")
     ap.add_argument("--from-csv", help="don't look for loads, use this list (after correcting it by hand)")
     ap.add_argument("--report", help="write a page with pictures of every load here")
     ap.add_argument("--splits", help="compare with the loads the autosplitter removed, from a LiveSplit .lss")
+    ap.add_argument("--batch", metavar="DIR", help="retime every video in the CSV and write the reports here")
+    ap.add_argument("--jobs", type=int, default=2, help="videos at once with --batch (default 2)")
+    ap.add_argument("--row", action="store_true", help=argparse.SUPPRESS)
     a = ap.parse_args()
-
-    *_, fps, length = probe(a.video)
-    fps, end = a.fps or fps, a.end or length
-    if a.from_csv:
-        loads = within(read_csv(a.from_csv), a.start, end)
-    else:
-        begin = max(0.0, a.start - 5)
-        found = Finder(*profiles(a.video, fps, a.crop, begin, end + 3 - begin), fps, a.game_fps).loads()
-        loads = within([Load(l.start + begin, l.end + begin, l.kind, l.notes) for l in found], a.start, end)
+    if a.batch:
+        sys.exit(batch(a.video, a.batch, a))
+    loads, summary, crop, row = retime(a.video, a)
     for l in loads:
         print(f"{clock(l.start)}  {l.length:7.3f}  {l.kind:12}  {'; '.join(l.notes)}")
-
-    removed, rta = sum(l.length for l in loads), a.rta or end - a.start
-    summary = [f"Real time {clock(rta)}, loads {removed:.3f} s, without loads {clock(rta - removed)}",
-               f"{len(loads)} loads, {sum(bool(l.notes) for l in loads)} to check by hand"]
-    if a.splits:
-        at = a.start
-        for name, real, truth in split_loads(a.splits):
-            mine = sum(l.length for l in within(loads, at, at + real))
-            summary.append(f"{name}: video {mine:.3f} s, autosplitter {truth:.3f} s, difference {mine - truth:+.3f} s")
-            at += real
-        truth = sum(t for *_, t in split_loads(a.splits))
-        summary.append(f"Difference over the run: {removed - truth:+.3f} s")
     print("\n" + "\n".join(summary))
     if a.csv:
         write_csv(a.csv, loads)
     if a.report:
-        write_report(a.report, a.video, a.crop, loads, summary)
+        write_report(a.report, a.video, crop, loads, summary)
+    if a.row:
+        print(json.dumps(row))
 
 
 if __name__ == "__main__":
