@@ -28,7 +28,8 @@ python3 retime.py runs.csv --batch results --jobs 3
 
 `board.py --category Any%` takes one category. A run with several videos or none is left out and listed.
 
-Each video is downloaded without sound (with uv or yt-dlp), retimed and deleted again. `results/summary.csv`
+Each video is downloaded without sound (with uv or yt-dlp), retimed and deleted again, and the next ones download
+meanwhile. `--jobs` is how many are decoded at once, which is nearly all of the work. `results/summary.csv`
 has a line per run. A run to look at also gets a page with pictures of every load. Start the same command again to go on
 after a stop or to retry failures. YouTube may want a login: `--browser firefox` takes it from a browser, as in yt-dlp's
 `--cookies-from-browser`.
@@ -71,6 +72,8 @@ time on every PC, so neither the autosplitter nor this tool takes it for a load,
 Some things can't be seen, so they are estimated and widen the margin:
 
 - **A very fast load** looks like a wipe within a level. Half of the longest load that it could be is counted (`short`).
+  A 30 fps video shows less of it, so there it counts what such wipes took on average in 60 fps videos of the same
+  runs: 24 ms if it starts at the edge of the screen, as most do within a level, and 43 ms if not.
 - **An intro text that wasn't found**, because the level opens on the same stars or an alert covers it, counts as much
   as the others in the run (`not seen`).
 - **A closed game** counts from 0.4 s after its window went, which is about when the game itself is gone.
@@ -82,10 +85,12 @@ Finds that are probably not loads are listed, but not counted.
 - **Against the game's memory:** recordings in which the game was made to go to each level and through status screens,
   with and without autosave. Rooms are off by 2 ms on average, other loads by up to 0.05 s, and the title by up to
   0.12 s. Small copies of six recordings are in [`recordings`](recordings), and the tests run on them.
-- **60 against 30 fps:** four real runs, measured again as 30 fps videos, came out within 0.5 s of the originals, some
+- **60 against 30 fps:** six real runs, measured again as 30 fps videos, came out within 0.7 s of the originals, some
   higher and some lower.
-- **29 real runs** from 2014 to 2026, from 22 minutes to two hours: 27 are Good, with a margin of 0.6 to 1.8 s
-  (half of them under 1 s). Two need a look, at 2.3 and 2.8 s. One more video was gone.
+- **29 real runs** from 2014 to 2026, from 22 minutes to two hours: 27 were Good, with a margin of 0.6 to 1.8 s
+  (half of them under 1 s). The other two showed mistakes that are fixed since, and are Good now. One more video was
+  gone.
+- **Smaller videos:** 360p instead of 720p changed one of two runs by 0.7 s, so 720p it stays.
 - **Not checked:** a run on a runner's PC with the autosplitter's own Game Time next to it. This compares one, split by
   split:
 
