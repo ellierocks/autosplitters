@@ -71,10 +71,9 @@ These rules come from the game's own code. [addresses.md](addresses.md) lists ea
 
 Both forms pass the same [scenarios](scenarios.txt) on simulated memory of all three versions. On running games:
 
-- **GameCube in Podrace:** an earlier release confirmed attaching, New Game, chapter ends, resets and co-op. This
-  version's final hits, rooms, and Free Play and podrace starts still need a run.
+- **GameCube and Japanese PC in Podrace:** tested in game with LiveSplit One, and it works.
 - **PC patch 2:** the level, save slot and countdown addresses were checked in the running game. No full run yet.
-- **Japanese PC:** the level addresses were checked in the running game with the old splitter. No full run yet.
+- **Desktop LiveSplit:** `lsw1.asl` compiles for it, but hasn't had a run yet.
 
 ## Build
 
