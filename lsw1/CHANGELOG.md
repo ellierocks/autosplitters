@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.7](https://github.com/ellierocks/autosplitters/compare/lsw1-v0.2.6...lsw1-v0.2.7) - 2026-12-29
+
+### Fixed
+
+- *(lsw1)* split chapters after their outro, and end 100% runs on the last purchase ([#42](https://github.com/ellierocks/autosplitters/pull/42))
+
 ## [0.2.6](https://github.com/ellierocks/autosplitters/compare/lsw1-v0.2.5...lsw1-v0.2.6) - 2026-12-29
 
 ### Added
