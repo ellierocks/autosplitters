@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.5](https://github.com/ellierocks/autosplitters/compare/lsw1-v0.2.4...lsw1-v0.2.5) - 2026-12-29
+
+### Added
+
+- *(lsw1)* one autosplitter for GameCube, PC patch 2 and Japanese PC ([#35](https://github.com/ellierocks/autosplitters/pull/35))
+
+### Fixed
+
+- *(lsw1)* shorten the final hit setting's label ([#37](https://github.com/ellierocks/autosplitters/pull/37))
+
 ## [0.2.4](https://github.com/ellierocks/autosplitters/compare/lsw1-v0.2.3...lsw1-v0.2.4) - 2026-12-29
 
 ### Fixed
