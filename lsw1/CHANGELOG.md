@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.4](https://github.com/ellierocks/autosplitters/compare/lsw1-v0.2.3...lsw1-v0.2.4) - 2026-12-29
+
+### Fixed
+
+- *(lsw1)* split once through co-op rollbacks, and not for skipped levels ([#30](https://github.com/ellierocks/autosplitters/pull/30))
+
+### Other
+
+- point GitHub links at the personal account
+
 ## [0.2.3](https://github.com/ellierocks767/autosplitters/compare/lsw1-v0.2.2...lsw1-v0.2.3) - 2026-12-08
 
 ### Fixed
