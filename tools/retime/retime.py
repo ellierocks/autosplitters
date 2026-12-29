@@ -6,24 +6,47 @@ import base64
 import csv
 import html
 import json
+import os
+import re
+import shutil
 import subprocess
 import sys
+import tempfile
+import threading
 import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 
 H, W = 120, 160  # the game picture is reduced to this
 RB, CB = 8, 4  # row profiles are taken in RB columns bands, column profiles in CB row bands
-TRIM = 4  # lines ignored at each side, where a crop is rarely exact
-SPEEDS = (1.0, 2.0)  # screens per second: room to room, and everything else
-GAIN = 4  # profiles are stored as uint8 * GAIN; brighter than 63 saturates, which is still "not blank"
+TRIM = 6  # lines ignored at each side, where a crop is rarely exact
+SPEEDS = (1.0, 2.0)  # screens per second of a wipe: room to room, and everything else
 
-# When the picture begins to change, measured against the game's memory (see README.md).
-WIPE_OUT = 0.030
-TEXT = 0.155
+# Profiles are stored on a log scale, fine in the dark and complete up to white.
+LEVEL = (8 * (2 ** (np.arange(256) / 50) - 1)).astype(np.float32)
+
+# What the game does, in seconds, measured against its memory (see README.md).
+WIPE_OUT = 0.030  # the fade ends this long after the wipe has left the screen
 CUT = 0.002
+CRAWL_FADE = 1.0  # from the press of START to the load
+CRAWL_TEXT = 0.160  # from the last text that can be seen to the load
+MENU_TEXT = 0.1  # the same for the menu of a chapter
+TITLE_TEXT = -0.895  # the same for "A long time ago...", which already loads while it fades
+AUTOSAVE = 1.12, 186  # from when a status screen's icons have faded to its request for the next level: seconds, frames
+MENU_GONE = 0.1, 2.5  # the same from the last picture of its menu to save, without autosave
+MENU_LEAST = 0.15  # the same from the icons again, if the menu was closed at once
+ICONS = 0.12  # from the start of a load of the Diner to its two icons
+BEFORE_NEW_GAME = 0.555  # from the timer's start to the end of the wipe that New Game starts with
+LEGAL = 0.045  # from when the first legal screen starts to fade in to when it can be seen
+LONGEST_RESTART = 10.0
+CLOSING = 0.4  # from when the game's window is gone to when the game itself is, which is what the autosplitter sees
+SLOW = 0.015  # what three still frames of a 30 fps video show too much
+STARTING = 6.90  # from the first legal screen to the title's load
+FILM = 4.4, 6.2  # how much longer that is with NVIDIA's film
+TITLE = 1.1  # what a title usually takes to load
+HIDDEN = 0.1, 0.03  # a wipe further than this when it first shows began with black on black, this long after the load
 
 
 @dataclass
@@ -32,6 +55,7 @@ class Load:
     end: float
     kind: str = "load"
     notes: list = field(default_factory=list)
+    use: bool = True
 
     @property
     def length(self):
@@ -55,31 +79,71 @@ def reduce(v):
     """Brightness profiles of frames[t, H, W]: rows[t, line, band] and cols[t, line, band]."""
     v = v.astype(np.float32)
     rows, cols = v.reshape(-1, H, RB, W // RB).mean(3), v.reshape(-1, CB, H // CB, W).mean(2).transpose(0, 2, 1)
-    return tuple(np.minimum(a * GAIN + 0.5, 255).astype(np.uint8) for a in (rows, cols))
+    return tuple((50 * np.log2(1 + a / 8) + 0.5).astype(np.uint8) for a in (rows, cols))
 
 
 def movement(v, last=None):
-    """How much the most changed 8x8 block of each frame[t, H, W] differs from the frame before."""
-    blocks = v.reshape(-1, H // 8, 8, W // 8, 8).mean((2, 4), dtype=np.float32)
-    return np.abs(np.diff(blocks, axis=0, prepend=blocks[:1] if last is None else last)).max((1, 2)), blocks[-1:]
+    """How much the pixels of each 8x8 block of frames[t, H, W] change on average since the frame before, in 16ths."""
+    v = v.astype(np.int16)
+    change = np.abs(np.diff(v, axis=0, prepend=v[:1] if last is None else last))
+    return np.minimum(change.reshape(-1, H // 8, 8, W // 8, 8).mean((2, 4), dtype=np.float32) * 16, 255).astype(np.uint8)
 
 
 def profiles(path, fps, crop, begin, length):
     vf = (f"crop={crop}," if crop else "") + f"fps={fps},scale={W}:{H}:flags=area,format=gray"
     cmd = ["ffmpeg", "-v", "error"] + (["-ss", str(begin)] if begin else [])
     cmd += (["-t", str(length)] if length else []) + ["-i", path, "-an", "-sn", "-vf", vf, "-f", "rawvideo", "-"]
-    p = subprocess.Popen(cmd, stdout=subprocess.PIPE)
     rows, cols, moves, last = [], [], [], None
-    while buf := p.stdout.read(H * W * 256):
-        v = np.frombuffer(buf[: len(buf) // (H * W) * H * W], np.uint8).reshape(-1, H, W)
-        r, c = reduce(v)
-        m, last = movement(v, last)
-        moves.append(m)
-        rows.append(r)
-        cols.append(c)
-    if p.wait() or not rows:
+    with subprocess.Popen(cmd, stdout=subprocess.PIPE) as p:
+        while buf := p.stdout.read(H * W * 256):
+            v = np.frombuffer(buf[: len(buf) // (H * W) * H * W], np.uint8).reshape(-1, H, W)
+            r, c = reduce(v)
+            moves.append(movement(v, last))
+            last = v[-1:].astype(np.int16)
+            rows.append(r)
+            cols.append(c)
+    if p.returncode or not rows:
         sys.exit("ffmpeg could not read the video")
     return np.concatenate(rows), np.concatenate(cols), np.concatenate(moves)
+
+
+def find_picture(path, w, h, begin, end):
+    """The game's picture in this part of the video, as (x, y, width, height).
+
+    It is the biggest area that looks different at most moments. A layout stays the same, and a list of splits in it
+    only moves now and then."""
+    pw = 480
+    ph = round(h * pw / w / 2) * 2
+
+    def frame(t):
+        cmd = ["ffmpeg", "-v", "error", "-ss", f"{t:.2f}", "-i", path, "-an", "-frames:v", "1", "-vf",
+               f"scale={pw}:{ph}:flags=area,format=gray", "-f", "rawvideo", "-"]
+        out = subprocess.run(cmd, capture_output=True).stdout
+        return np.frombuffer(out, np.uint8).reshape(ph, pw) if len(out) == pw * ph else None
+
+    with ThreadPoolExecutor(4) as pool:
+        shots = [s for s in pool.map(frame, np.linspace(begin, end, 162)[1:-1]) if s is not None]
+    if len(shots) < 20:
+        return None
+    often = (np.abs(np.diff(np.stack(shots).astype(np.int16), axis=0)) > 12).mean(0)
+    change = often > max(0.1, np.percentile(often, 80) / 2)  # the game may be gone for a part of a long stream
+    best = None
+    x0, x1, y0, y1 = 0, pw, 0, ph
+    for _ in range(8):  # narrow the columns and rows in turn until they stay the same
+        cols = runs(change[y0:y1].mean(0) > 0.5)
+        if not cols:
+            return None
+        x0, x1 = max(cols, key=lambda r: r[1] - r[0])
+        rows = runs(change[:, x0:x1].mean(1) > 0.5)
+        if not rows:
+            return None
+        y0, y1 = max(rows, key=lambda r: r[1] - r[0])
+        if best == (x0, x1, y0, y1):
+            break
+        best = (x0, x1, y0, y1)
+    k = w / pw
+    x, y = round(x0 * k), round(y0 * k)
+    return x, y, min(round((x1 - x0) * k), w - x), min(round((y1 - y0) * k), h - y)
 
 
 def runs(mask):
@@ -87,182 +151,431 @@ def runs(mask):
     return [(int(a), int(b)) for a, b in zip(edge[::2], edge[1::2])]
 
 
+@dataclass
+class Wipe:
+    first: int  # the first frame that shows it
+    zero: float  # when its edge entered the screen
+    speed: float
+    quality: float
+
+
 class Finder:
-    def __init__(self, rows, cols, moves, fps, game_fps=60):
-        self.fps, self.n, self.game_fps = fps, len(rows), game_fps
-        self.rows, self.cols, self.moves = rows, cols, moves
+    """Finds the loads in the profiles of a video.
+
+    The picture stands still while the game loads. Going to another room, it keeps the old picture and wipes the new one
+    in over it. Everything else loads behind a star field. So a load ends with a wipe over something that stands
+    still, which is easy to find, and starts with the last change before it. Only a crawl starts without a wipe."""
+
+    def __init__(self, rows, cols, moves, fps, game_fps=None):
+        self.fps, self.n, self.rows, self.cols = fps, len(rows), rows, cols
+        level, lit = self.scan()
+        for a, b in runs(level > 225):  # a new window of the game is white until the game draws in it
+            for x in (rows, cols, level, lit):
+                x[a:b] = x[max(0, a - 1)]
+            moves[a:b] = 0
+        self.shown = self.overlay(level, lit)
+        busy = (moves >= 24).mean(0) > 0.85  # a running timer: nothing in the game moves in one place all the time
+        busy[:, 1:] |= busy[:, :-1].copy()
+        busy[:, :-1] |= busy[:, 1:].copy()
+        busy = busy.repeat(8, 0).repeat(8, 1)
+        self.shown[0][busy.reshape(H, RB, -1).any(2)] = False
+        self.shown[1][busy.reshape(CB, -1, W).any(1).T] = False
+        lit &= self.shown[0][TRIM:-TRIM]
+        over = ~self.shown[0].repeat(W // RB, 1).reshape(H // 8, 8, W // 8, 8).all((1, 3))
+        self.moves = np.where(over, 0, moves)
+        self.move = self.moves.max((1, 2)) / 16
+        self.still = self.move < self.wobble(self.move, fps)
+        self.dark = level < 38
+        share = lit.reshape(self.n, -1).sum(1, dtype=np.int32) / lit[0].size
+        self.empty = share < 0.004
+        self.blank = self.dark & self.empty
+        self.stars = self.dark & (share < 0.25)  # with a menu or text on them
+        edge = lit.copy()
+        edge[:, 22:-28, 2:6] = False
+        self.bare = self.dark & ~edge.any((1, 2))  # blank apart from the middle, where a load of the Diner shows icons
+        top = lit[:, 10 - TRIM : 21 - TRIM]  # where a crawl says to press START
+        rest = top[:, :, [0, 1, 6, 7]].any((1, 2)) | lit[:, 24 - TRIM : 60 - TRIM].any((1, 2))
+        away = [i - TRIM for i in range(TRIM, H - TRIM) if not (18 < i < 29 or 66 < i < 77)]
+        self.saved = self.dark & lit[:, 70 - TRIM : 73 - TRIM, 3:5].all((1, 2)) & (lit[:, away].sum((1, 2)) < 8)
+        self.prompt = self.dark & (top[:, :, 3:5].mean((1, 2)) > 0.1) & ~rest
+        corners = np.abs(LEVEL[rows[:, 10:21, [0, 1, 6, 7]]] - level[:, None, None]) > 8  # twice what stars differ
+        corners = corners.sum(1) > 3
+        always = corners[self.blank].mean(0) > 0.5 if self.blank.any() else False  # something drawn over the game
+        self.icons = self.dark & (corners & ~always).any(1)  # a menu has them there, which may hide them from lit
+        self.game_fps = game_fps or self.guess_fps(self.move, fps)
         self.late = max(0.0, 1 / fps - 1 / 60) / 2  # a change waits for the video's next frame
-        parts = [self.scan(rows[i : i + 4096]) for i in range(0, self.n, 4096)]
-        self.blank, self.bare = (np.concatenate(p) for p in zip(*parts))
 
     @staticmethod
-    def scan(rows):
-        """Blank: nothing but the star field. Bare: blank apart from the middle, where New Game shows two icons."""
-        r = rows[:, TRIM:-TRIM].astype(np.int16)
-        level = np.median(r[:, :, 1:-1], axis=(1, 2))[:, None, None]
-        off = np.abs(r - level) > 3 * GAIN
-        off[:, :, [0, -1]] = False
-        dark = level[:, 0, 0] < 38 * GAIN
-        blank = dark & (off.mean((1, 2)) < 0.004)
-        bare = dark & ~off[:, :22].any((1, 2)) & ~off[:, -28:].any((1, 2)) & ~off[:, :, [1, 6]].any((1, 2))
-        return blank, bare
+    def wobble(move, fps):
+        """The most that a still picture changes. Compression makes it change more when a lot moves around it."""
+        k = round(0.25 * fps)
+        around = np.median(np.lib.stride_tricks.sliding_window_view(np.pad(move, k, "edge"), 2 * k + 1), axis=1)
+        return np.clip(0.2 * around, 1.5, 3)
 
-    def background(self, a, b):
-        # The first half only: the wipe that ends a load starts before the picture counts as not blank.
-        # Its first frames may hold the end of the wipe before it.
-        half = max(1, (b - a) // 2)
-        m = slice(a + min(2, half - 1), a + min(half, 90))
-        return np.median(self.rows[m], 0).astype(np.float32), np.median(self.cols[m], 0).astype(np.float32)
+    @staticmethod
+    def guess_fps(move, fps):
+        """A game at 30 fps shows every picture twice in a video at 60, so only every other frame of it changes much.
 
-    def wipe(self, a, b, back, sign):
-        """Fits the moving edge of a wipe in frames a..b, returning (when it leaves the screen's edge, quality).
+        Compression changes the copy a little too. A slower video can't tell, so 60 then."""
+        if fps < 50:
+            return 60
+        some = move[: len(move) // 8 * 8].reshape(-1, 8)  # short, as the two can drift apart
+        pair = np.sort(np.stack([some[:, ::2].sum(1), some[:, 1::2].sum(1)]), 0)
+        pair = pair[:, pair[1] > 6]  # something moves
+        return 30 if pair.shape[1] and np.median(pair[0] / pair[1]) < 0.45 else 60
 
-        sign +1: the picture wipes in after a. sign -1: it wipes out before b."""
-        best = (0, None)
-        for P, B in ((self.rows, back[0]), (self.cols, back[1])):
-            d = np.abs(P[a:b].astype(np.float32) - B)  # t, line, band
-            if sign < 0:
-                d = d[::-1]
-            n = d.shape[1]
-            d = d[:, TRIM:-TRIM].mean(2) / GAIN  # t, line
-            x = (np.arange(TRIM, n - TRIM) + 0.5) / n
-            for flip in (False, True):
-                pos = 1 - x if flip else x
-                for speed in SPEEDS:
-                    got = self.fit(d, pos, speed)
-                    if got and got[0] > best[0]:
-                        best = got
+    def scan(self):
+        """Each frame's usual brightness, and lit[t, line, band]: what differs from it. A blank frame has nothing lit."""
+        r = self.rows[:, TRIM:-TRIM]
+        middle = r[:, :, 1:-1].reshape(self.n, -1)
+        level = LEVEL[np.partition(middle, middle.shape[1] // 2)[:, middle.shape[1] // 2]]
+        low = np.searchsorted(LEVEL, level - 3).astype(np.uint8)[:, None, None]
+        high = np.minimum(np.searchsorted(LEVEL, level + 3), 255).astype(np.uint8)[:, None, None]
+        lit = (r < low) | (r >= high)
+        lit[:, :, [0, -1]] = False
+        return level, lit
+
+    def overlay(self, level, lit):
+        """Masks for rows and cols, false where something is drawn over the game all the time, like a frame counter.
+
+        That is what stays lit in the darkest frame of most dark parts."""
+        share = lit.mean((1, 2))
+        spans = [s for s in runs((level < 38) & (share < 0.25)) if s[1] - s[0] > 1]
+        darkest = [a + int(np.argmin(share[a:b])) for a, b in spans]
+        rows, cols = np.zeros((H, RB), bool), np.zeros((W, CB), bool)
+        if darkest:
+            rows[TRIM:-TRIM] = lit[darkest].mean(0) > 0.5
+            if rows.any():
+                cols = (np.abs(LEVEL[self.cols[darkest]] - level[darkest, None, None]) > 3).mean(0) > 0.5
+        near = lambda mask, k, axis: np.any([np.roll(mask, i, axis) for i in range(-k, k + 1)], axis=0)
+        return ~near(near(rows, 1, 0), 1, 1), ~near(cols, 4, 0)  # a little more, as numbers get longer
+
+    def change(self, part, a, b, back):
+        """How far each line (part 0) or column (1) of frames a..b is from those of frame back: [t, line]."""
+        p, shown = (self.rows, self.cols)[part], self.shown[part]
+        d = np.abs(LEVEL[p[a:b]] - LEVEL[p[back]]) * shown
+        return (d.sum(2) / np.maximum(shown.sum(1), 1))[:, TRIM:-TRIM]
+
+    def fit(self, a, b, back, flip=False, speeds=SPEEDS):
+        """The wipe in frames a..b over the picture of frame back: (quality, zero, side, speed, its first frame after a).
+
+        A line at pos turns on at zero + pos / speed. flip looks at the frames from last to first."""
+        best = (0.0, 0.0, "", 0.0, 0)
+        lines = [self.change(part, a, b, back)[:: -1 if flip else 1] for part in (0, 1)]
+        # Some levels open on a space hardly darker than the stars before it. But compression may also touch up the old
+        # picture once a new one comes in, so look for a clearer change too.
+        for faint in (1.0 if self.blank[back] else 2.5, 10.0):
+            for d, sides in zip(lines, (("top", "bottom"), ("left", "right"))):
+                for speed in speeds:
+                    got = self.edge(d, speed, faint)
+                    if got is None:
+                        continue
+                    cross, pos, first = got
+                    for side, p in zip(sides, (pos, 1 - pos)):
+                        zero = cross / self.fps - p / speed
+                        votes = np.abs(zero[:, None] - zero[None]) < 0.025
+                        ok = votes[votes.sum(1).argmax()]
+                        quality = ok.sum() / d.shape[1] * min(1, np.ptp(p[ok]) / 0.3)
+                        if quality > best[0]:
+                            best = (float(quality), float(zero[ok].mean()), side, speed, first)
+            if best[0] > 0.7:
+                break
         return best
 
-    def fit(self, d, pos, speed):
-        """d[t, line]: how far each line is from blank. A line at pos turns on at t0 + pos / speed."""
-        f, T = self.fps, len(d)
-        ramp = max(2, round(0.12 / speed * f))
-        cross, weight = [], []
-        for i, p in enumerate(pos):
-            s = d[:, i]
-            on = np.flatnonzero(s > 1.5)
-            if not len(on):
-                continue
-            k = on[0]
-            plate = np.median(s[k + ramp // 2 : k + 2 * ramp]) if k + ramp < T else 0
-            if plate < 3:
-                continue
-            j = k + int(np.argmax(s[k:] >= plate / 2))
-            if j == 0:
-                continue
-            lo, hi = s[j - 1], s[j]
-            cross.append((j - 1 + (plate / 2 - lo) / max(hi - lo, 1e-3)) / f - p / speed)
-            weight.append(p)
-        if len(cross) < 12:
+    def edge(self, d, speed, faint):
+        """When each line of d[t, line] changes for good: (frames, positions, the first of them), or None."""
+        ramp, lines = max(2, round(0.12 / speed * self.fps)), np.arange(d.shape[1])
+        on = d > 0.6 * faint
+        k = on.argmax(0)
+        later = np.minimum(k + np.arange(ramp // 2, 2 * ramp)[:, None], len(d) - 1)
+        plate = np.median(d[later, lines], 0)
+        j = ((d >= plate / 2) & (np.arange(len(d))[:, None] >= k)).argmax(0)
+        good = on.any(0) & (k + ramp < len(d)) & (plate >= faint) & (j > 0)
+        if good.sum() < 12:
             return None
-        c, w = np.array(cross), np.array(weight)
-        votes = np.abs(c[:, None] - c[None]) < 0.025
-        i = int(np.argmax(votes.sum(1)))
-        ok = votes[i]
-        spread = np.ptp(w[ok])
-        return ok.sum() / len(pos) * min(1, spread / 0.3), float(np.mean(c[ok]))
+        lo, hi = d[j - 1, lines], d[j, lines]
+        cross = j - 1 + (plate / 2 - lo) / np.maximum(hi - lo, 1e-3)
+        pos = (lines + TRIM + 0.5) / (len(lines) + 2 * TRIM)
+        return cross[good], pos[good], int(np.sort(j[good])[2])
 
-    def prompt(self, a, b, back):
-        """The frame in a..b where "press START" shows on its own at the top of a crawl."""
-        d = np.abs(self.rows[a:b].astype(np.float32) - back[0]) / GAIN
-        top = d[:, 8:24]
-        mark = top[:, :, 3:5].max((1, 2))
-        rest = np.maximum(top[:, :, [0, 1, 6, 7]].max((1, 2)), d[:, 26:60].max((1, 2)))
-        hit = (mark > 8) & (rest < 0.4 * mark)
-        k = int(np.argmax(hit))
-        return a + k if hit[k : k + 2].all() else None
+    def wipes(self):
+        """Every wipe over a picture that stands still."""
+        f, found, window = self.fps, [], round(0.12 * self.fps)
+        far = {"top": np.s_[:, 11:], "bottom": np.s_[:, :4], "left": np.s_[:, :, 14:], "right": np.s_[:, :, :6]}
+        before = self.still | self.blank
+        if f < 50:  # a slow video may miss the one picture that stands still
+            before = np.ones(self.n, bool)
+        starts = np.flatnonzero(before[:-1] & ~self.still[1:]) + 1
+        starts = starts[starts + round(0.3 * f) < self.n]
+        calm = {}
+        for side, part in far.items():  # when a wipe begins, the old picture still stands at the far side
+            total = np.concatenate(([0], np.cumsum((self.moves[part] >= 32).any((1, 2)))))
+            calm[side] = total[starts + window] - total[starts] <= 2
+        for i, b in enumerate(starts):
+            if not any(c[i] for c in calm.values()):
+                continue
+            if self.stars[b - 1] and not self.blank[b - 1]:  # a dark picture shows before it changes enough to count
+                blank = np.flatnonzero(self.blank[max(0, b - round(0.15 * f)) : b])
+                b = max(0, b - round(0.15 * f)) + int(blank[-1]) + 1 if len(blank) else b
+            if found and found[-1].quality > 0.6 and found[-1].zero + 0.1 < b / f < found[-1].zero + 1 / found[-1].speed:
+                continue  # this one is still going on
+            crawl, stood = self.after_crawl(b), self.still[b - 1] or self.blank[b - 1]
+            quality, zero, side, speed, first = self.fit(b - 1, min(b + round(1.15 * f), self.n), b - 1,
+                                                         speeds=SPEEDS[:1] if crawl or not stood else SPEEDS)
+            # What changes at b may only be the last picture before a load. Then the wipe comes later.
+            earliest = -0.45 if self.blank[b - 1] else -0.25  # black on black hides the beginning
+            least = 0.3 if stood else 0.8
+            if quality <= least or not calm[side][i] or not earliest < zero < 1 / f + 0.02 or first > 0.12 * f:
+                continue
+            got = Wipe(int(b), (b - 1) / f + zero, speed, quality)
+            if not found or got.zero > found[-1].zero + 0.9 / found[-1].speed:
+                found.append(got)
+            elif abs(got.zero - found[-1].zero) < 0.03:
+                found[-1].quality = max(quality, found[-1].quality)  # the same one, from a later frame
+                k = found[-1].first
+                if k / f < zero + (b - 1) / f + 0.005 and self.still[k + 1 : b].any():
+                    found[-1].first = int(b)  # that was the last picture before the load
+            elif got.quality > found[-1].quality + 0.2:
+                found[-1] = got
+        return found
 
-    def text_gone(self, a, back):
-        """When crawl text that is fading has gone, for a blank starting at a."""
+    def after_crawl(self, b):
+        """Whether a crawl said to press START just before the blank screen that ends at frame b."""
+        return bool(self.blank[b - 1] and self.prompt[max(0, b - round(2.5 * self.fps)) : b].sum() > 0.07 * self.fps)
+
+    def back(self, mask, b):
+        """The first frame of those before b for which mask holds without a gap."""
+        gap = np.flatnonzero(~mask[:b])
+        return int(gap[-1]) + 1 if len(gap) else 0
+
+    def light(self, a, b):
+        """How much light there is in each of frames a..b apart from the star field."""
+        r = LEVEL[self.rows[a:b, TRIM:-TRIM]]
+        d = np.maximum(np.abs(r - np.median(r[:, :, 1:-1], axis=(1, 2))[:, None, None]) - 1, 0)
+        return (d * self.shown[0][TRIM:-TRIM])[:, :, 1:-1].mean((1, 2))
+
+    def went_blank(self, a, b):
+        """When the load behind a blank screen in frames a..b began, and how the screen went blank."""
         f = self.fps
-        lo = max(0, a - round(1.4 * f))
-        d = np.maximum(np.abs(self.rows[lo : a + 1, 26:-TRIM].astype(np.float32) - back[0][26:-TRIM]) / GAIN - 0.75, 0).sum((1, 2))
-        full = np.percentile(d, 90)
-        if full < 40:
-            return None
-        part = np.arange(max(0, len(d) - 1 - round(0.4 * f)), len(d))
-        part = part[d[part] > 0.03 * full]
-        if len(part) < 0.15 * f:
-            return None
-        slope, base = np.polyfit((lo + part) / f, d[part] / full, 1)
-        gone = -base / slope if slope < -0.5 else 0
-        return gone if abs(gone - a / f) < 0.1 else None
+        lo, hi = max(0, a - round(1.15 * f)), min(a + 3, self.n)
+        quality, zero, _, speed, _ = self.fit(lo, hi, hi - 1, flip=True)
+        if quality > 0.3 and speed == 2:
+            return (hi - 1) / f - zero + WIPE_OUT, "wipe"
+        if self.faded(a):
+            # A menu that only flashes up can be too small to count, but the stars move until the cut.
+            moved = np.flatnonzero(~self.still[a : min(b, a + round(0.25 * f))])
+            n = a + int(moved[-1]) if len(moved) else a
+            if self.faded(n):
+                return n / f - self.late, "fade"
+            a = n
+        return a / f - self.late - CUT - 1 / self.game_fps, "cut"
 
-    def shown(self, k, back):
-        """Whether frame k shows any of the picture: a line that is clearly not the star field."""
-        for P, B in ((self.rows, back[0]), (self.cols, back[1])):
-            d = (P[k, TRIM:-TRIM].astype(np.float32) - B[TRIM:-TRIM]) / GAIN
-            d = np.abs(d - np.median(d)).mean(1)  # the star field slowly changes its brightness
-            if (d > 1.0).sum() >= 3:
-                return True
-        return False
-
-    def still(self, a):
-        """How long the picture before frame a has not changed."""
-        moved = np.flatnonzero(self.moves[max(0, a - round(15 * self.fps)) : a] > 1.5)
-        return (a - max(0, a - round(15 * self.fps)) - (moved[-1] + 1 if len(moved) else 0)) / self.fps
-
-    def icons(self, before, a):
-        """Whether only New Game's two icons, which fade in and out, are between a blank and the next one."""
-        b = before[1]
-        if a - b > 60 * self.fps or not self.bare[b:a].all():
+    def faded(self, n):
+        """Whether what was on the stars before frame n faded away. A menu that opens for a moment gets brighter."""
+        if n < 2:
             return False
-        end = min(b + round(1.15 * self.fps), self.n)
-        return self.wipe(max(b - 3, 0), end, self.background(*before[:2]), 1)[0] < 0.2
+        before, last, after = self.light(n - 2, n + 1)
+        return last < 0.3 and (last < 1.3 * before or last < after + 0.02)
+
+    def icons_gone(self, n):
+        """When the icons of a status screen had faded, around the frame n that the screen went blank, or None.
+
+        They fade evenly for 1 s. The last ones are too dark to see, so this is where a line through the others ends."""
+        f, lo = self.fps, max(0, n - round(1.1 * self.fps))
+        cells = np.s_[:, 10:21, [0, 1, 6, 7]]
+        shown = self.shown[0][None][cells]
+        rows = LEVEL[self.rows[lo : n + round(0.35 * f)]]
+        rows -= np.median(rows[:, TRIM:-TRIM, 1:-1], axis=(1, 2))[:, None, None]  # the colour of the stars changes slowly
+        light = (rows[cells] * shown).sum((1, 2)) / max(shown.sum(), 1)
+        light = light - np.median(light[n - lo + round(0.1 * f) :])
+        full = np.median(np.sort(light[: round(0.5 * f)])[-round(0.2 * f) :]) if n > lo else 0
+        bright = np.flatnonzero(light[: n - lo + 1] > 0.45 * full)
+        if full < 1 or not len(bright):
+            return None
+        part = np.arange(bright[-1] + 1, len(light))
+        dark = np.flatnonzero(light[part] < 0.08 * full)
+        part = part[: dark[0]] if len(dark) else part
+        if not 0.2 * f < len(part) < 0.6 * f:  # about 0.37 s
+            return None
+        slope, light0 = np.polyfit(part, light[part], 1)
+        return float(lo - light0 / slope) / f - self.late
+
+    def requested(self, start, until, other=None):
+        """When a status screen that is gone by `start` asks for the next level, which shows something at `until`.
+
+        Without a status screen that is just `other`, or `start`.
+        It waits a little after the menu to save, and long if the game saves by itself, which it shows no sign of.
+        The autosplitter doesn't take that for a load either: it is as long on every PC."""
+        frame = 1 / self.game_fps
+        n = round((start + self.late + CUT + frame) * self.fps)
+        if self.icons[self.back(self.stars, n) : n].sum() < 0.2 * self.fps:
+            return start if other is None else other
+        gone = self.icons_gone(n)
+        auto = AUTOSAVE[0] + AUTOSAVE[1] * frame
+        if until - (start if gone is None else gone) > auto - 0.1:
+            start = (start if gone is None else gone) + auto
+        else:
+            start = max(start + MENU_GONE[0] + MENU_GONE[1] * frame, 0 if gone is None else gone + MENU_LEAST)
+        return min(start, until - 2 * frame)
+
+    def crawl(self, a, after):
+        """The two moments between which the crawl whose text has faded by frame a, after frame after, can be skipped."""
+        f = self.fps
+        skipped = a / f - self.late + CRAWL_TEXT - CRAWL_FADE
+        menu = np.flatnonzero(self.icons[after:a])  # a word of it may look the same
+        after += int(menu[-1]) + 1 if len(menu) else 0
+        shown = after + np.flatnonzero(self.prompt[after:a])
+        if not len(shown):
+            return skipped, skipped  # START was pressed as soon as it worked
+        gone = (shown[-1] + 1) / f - self.late
+        group = np.flatnonzero(np.diff(shown) > f)  # it blinks
+        first = shown[group[-1] + 1] if len(group) else shown[0]
+        return first / f - self.late, gone if abs(gone - skipped) < 0.06 else skipped
+
+    def legal(self, a, title):
+        """The first frame that shows the legal screen before the title that starts to load at that time, or None.
+
+        It takes 4.1 to 4.35 s, with nothing before and after it, or the desktop around a small window."""
+        f, lo = self.fps, max(0, a - round(20 * self.fps))
+        p = LEVEL[self.rows[lo:a]] * self.shown[0]
+        apart = lambda x, y: np.abs(p[x] - p[y]).mean((1, 2))
+        k = lambda t: round(t * f)
+        t = np.arange(k(0.1), len(p) - k(4.6))
+        if not len(t):
+            return None
+        good = np.zeros(len(t), bool)
+        same = apart(t + k(0.8), t + k(3)) < 0.3
+        for n in range(k(4.1), k(4.45) + 1):
+            good |= same & (apart(t + k(3), t + n + k(0.05)) > 1)
+        good &= apart(t - k(0.05), t + k(1.5)) > 1
+        for x, _ in reversed(runs(good)):
+            first = int(t[x])
+            later = title - (lo + first) / f - STARTING
+            if not -0.3 < later < 0.45 and not FILM[0] < later < FILM[1]:
+                continue  # a window or the desktop
+            early = np.arange(max(1, first - k(0.1)), first + k(0.5))
+            shows = np.flatnonzero(apart(early, np.full(len(early), early[0] - 1)) > 0.05)
+            return lo + int(early[shows[0]]) if len(shows) else lo + first
+        return None
+
+    def closed(self, a, title):
+        """The time without a game before the title that starts to load at that time and is gone by frame a.
+
+        None if the game just showed something else."""
+        f, legal = self.fps, self.legal(a, title)
+        if legal is None:  # a recording may only show the game again when its first screens are over
+            legal = max(0, round((title - STARTING) * f))
+            if self.still[max(0, legal - round(2 * f)) : legal + 1].mean() < 0.9:
+                return None
+        end = legal / f - self.late - LEGAL
+        lo = max(0, legal - round((LONGEST_RESTART + 15) * f))
+        saved, note = np.flatnonzero(self.saved[lo:legal]), []
+        if len(saved) and not any(lo + saved[-1] < w.first < legal for w in self.found):
+            start = lo + int(saved[-1]) + 1  # the usual way: it was closed right after saving
+        else:
+            start = legal
+            for x, y in reversed(runs(self.move[lo:legal] < 0.6)):  # nothing moves without a game, not even stars
+                if y - x < 0.1 * f:
+                    continue
+                if start - (lo + y) > (0.6 if start == legal else 0.35) * f:  # the new window may flicker first
+                    break
+                start = lo + x
+            if (legal - start) / f < LONGEST_RESTART:
+                note = ["it can't be seen when the game closed"]
+        start = max(start / f - self.late + CLOSING, end - LONGEST_RESTART)
+        return Load(start, end, "closed game", note) if start < end else None
 
     def loads(self):
-        f, found = self.fps, []
-        spans = [s for s in runs(self.blank) if s[1] - s[0] >= max(1, round(0.03 * f))]
-        joined = []
-        for a, b in spans:
-            if joined and self.icons(joined[-1], a):
-                joined[-1] = (joined[-1][0], b, True)
-            else:
-                joined.append((a, b, False))
-        in_crawl = False
-        for a, b, icons in joined:
-            first = next(((x, y) for x, y in spans if x == a), (a, b))
-            last = next(((x, y) for x, y in spans if y == b), (a, b))
-            notes, cut, still, back, tail = [], False, 0.0, self.background(*first), self.background(*last)
-            text = self.text_gone(a, back) if in_crawl else None
-            q, t = self.wipe(max(0, a - round(1.15 * f)), min(a + 3, self.n), back, -1)
-            if text is not None:
-                start, kind = text + TEXT, "after crawl"
-            elif q > 0.25:
-                start, kind = (min(a + 3, self.n) - 1) / f - t + WIPE_OUT, "load"
-            elif in_crawl:
-                continue  # the prompt blinking or the text not up yet
-            else:
-                start, kind = a / f - self.late - CUT - 1 / self.game_fps, "room"
-                cut = True
-                still = self.still(a)
-            at = self.prompt(max(a, b - 2), min(b + 3, self.n), tail)
-            q, t = self.wipe(max(b - 3, a), min(b + round(1.15 * f), self.n), tail, 1)
-            if at is not None and q < 0.4:
-                end, kind, in_crawl = at / f - self.late, "before crawl", True
-            else:
-                in_crawl = False
-                if q > 0.25:
-                    k = b
-                    while k - 1 > max(a, last[0]) and self.shown(k - 1, tail):
-                        k -= 1
-                    end = k / f - self.late
+        f, frame, found, last = self.fps, 1 / self.game_fps, [], 0
+        textless, self.found = [], self.wipes()
+        for w in self.found:
+            b, before = w.first, last
+            end, last = b / f - self.late, b
+            if b / f - w.zero < 0.025:
+                end += 1 / f  # a load leaves the wipe further than this, but compression can show a little of it early
+            elif self.blank[b - 1] and w.speed == 1 and b / f - w.zero > HIDDEN[0] + frame - 1 / 60:
+                end = w.zero + HIDDEN[1]
+            sure = w.quality > 0.5 or self.after_crawl(b)
+            if not self.blank[b - 1]:
+                n = self.back(self.still, b) - 1  # the last picture before the load
+                still = (b - n) / f
+                if w.speed == 1 and still < 2.5 * frame:  # half of the longest load that looks like this
+                    found.append(Load(end - max(1.5 * frame, 1 / f), end, "short"))
+                    continue
+                if w.speed == 2 or still < 2.5 * frame or still + b / f - w.zero < 3.8 * frame + 1 / f - 1 / 60:
+                    continue  # the picture goes away, or changes within a level: both are still play
+                start = n / f - self.late - CUT - frame
+                if f < 50 and round(still * f) == 3:
+                    start += SLOW  # the third frame is only partly the load
+                new = [(start, end, "room")]
+            elif w.speed == 2:
+                a = self.back(self.empty, b)
+                icons = self.back(self.dark & ~self.blank, a)
+                # They show for 1.5 s. Something drawn over the game may move next to them.
+                if 0.8 * f < a - icons < 2.3 * f and self.blank[icons - 1] and self.bare[icons:a].mean() > 0.5:
+                    start, how = self.went_blank(self.back(self.blank, icons), icons)
+                    if how != "wipe":
+                        start = icons / f - self.late - ICONS  # the screen was black for longer
+                    new = [(start, end, "New Game" if how == "wipe" else "Diner")]
                 else:
-                    end = b / f
-                    notes.append("no wipe after it")
-            if icons:
-                kind = "New Game"
-            if cut and notes:
-                continue  # a dark scene, not a load
-            if end <= start:
-                notes.append("too short to measure")
-                end = start
-            if still > 0.25:
-                notes.append(f"the picture stands still for {still:.2f} s before it, maybe a door that waits")
-            found.append(Load(start, end, kind, notes))
-        for kind in {l.kind for l in found}:
-            same = [l for l in found if l.kind == kind]
+                    start, how = self.went_blank(a, b)
+                    if how == "cut" and self.legal(a, end - TITLE):  # the text flickered
+                        start, how = end - TITLE - TITLE_TEXT, "fade"
+                    if how == "fade":
+                        start += TITLE_TEXT
+                        if end - start > 3 * TITLE:  # the recording missed its beginning
+                            start = end - TITLE
+                        if closed := self.closed(a, start):
+                            found.append(closed)
+                    new = [(start, end, "title" if how == "fade" else "chapter")]
+            else:
+                a, ready = self.back(self.blank, b), None
+                start, how = self.went_blank(a, b)
+                if how == "fade" and self.icons[max(0, a - round(0.4 * f)) : a].any():
+                    start, how = start - CUT - frame, "cut"  # that was a status screen, not the text
+                flash = np.flatnonzero(self.prompt[max(0, a - 4) : a + round(0.25 * f)]) if how == "cut" else []
+                low = a + 3 + np.flatnonzero((self.moves[a + 3 : b - 2, 11:].max((1, 2)) / 16 > 1))
+                faded = low[-1] / f + CRAWL_TEXT - CRAWL_FADE if len(low) > 2 else 0  # what the bottom shows of the text
+                if how == "fade":
+                    ready, skipped = self.crawl(a, before)
+                    k = round((ready + self.late) * f)
+                    dark = np.flatnonzero(self.blank[max(0, k - round(f)) : k])
+                    if len(dark):  # the text may show a little before START does
+                        k = max(0, k - round(f)) + int(dark[-1]) + 1
+                elif len(flash) and end - start > CRAWL_FADE - 0.1:  # START was pressed before the text came
+                    k = max(0, a - 4) + int(flash[-1]) + 1
+                    skipped = min(max(k / f - self.late, faded), end - CRAWL_FADE)
+                    k = self.back(self.prompt, k)
+                    ready = min(k / f - self.late, skipped)
+                if ready is not None:
+                    start, how = self.went_blank(self.back(self.blank, k), k)
+                    if how != "wipe":
+                        menu = start + MENU_TEXT if how == "fade" else start
+                        start = self.requested(start - (CUT + frame if how == "fade" else 0), ready, menu)
+                elif how == "cut":
+                    start = self.requested(start, end)
+                    if self.stars[a - 1] and end - start > CRAWL_FADE - 0.1:
+                        # Not even START can be seen, so where it was pressed in between is a guess.
+                        ready = skipped = max(start, min(faded, end - CRAWL_FADE) if faded else start + (end - start - CRAWL_FADE) / 2)
+                        textless.append(start)
+                if ready is None:
+                    new = [(start, end, "room")]
+                else:
+                    new = [(min(start, ready), ready, "before crawl"), (min(skipped + CRAWL_FADE, end), end, "after crawl")]
+            why = "" if sure else "probably not a load, so it is not counted"
+            found += [Load(*l, [why] if why else [], not why) for l in new]
+        diners = [l.start for l in found if l.kind == "Diner"]
+        for one, two in list(zip(found[:-1], found[1:])):
+            if one.start in textless and any(0 < t - two.end < 70 for t in diners):  # an episode's ending has no text
+                one.kind, one.end = "room", two.end
+                found.remove(two)
+        if f < 50:  # some of these are wipes within a level, about as many in every run
+            short = [l for l in found if l.kind == "short"]
+            wipes = len(short) + sum(l.kind == "room" and l.use for l in found)
+            for l in short:
+                l.start = l.end - 0.065 * max(0, 1 - 0.1 * wipes / len(short))
+        for kind in {l.kind for l in found if l.use}:
+            same = [l for l in found if l.kind == kind and l.use]
             usual = float(np.median([l.length for l in same]))
             for l in same:
                 if l.length > max(3 * usual, usual + 0.4):
@@ -291,19 +604,66 @@ def write_csv(path, loads):
         out = csv.writer(f)
         out.writerow(FIELDS)
         for l in loads:
-            out.writerow(["yes", f"{l.start:.3f}", f"{l.end:.3f}", f"{l.length:.3f}", l.kind, "; ".join(l.notes)])
+            out.writerow(["yes" if l.use else "no", f"{l.start:.3f}", f"{l.end:.3f}", f"{l.length:.3f}", l.kind, "; ".join(l.notes)])
 
 
 def read_csv(path):
     with open(path, newline="") as f:
-        rows = [r for r in csv.DictReader(f) if r["use"].strip().lower() != "no"]
-    return [Load(seconds(r["start"]), seconds(r["end"]), r["kind"], [r["check"]] if r["check"] else []) for r in rows]
+        return [Load(seconds(r["start"]), seconds(r["end"]), r["kind"], [r["check"]] if r["check"] else [],
+                     r["use"].strip().lower() != "no") for r in csv.DictReader(f)]
 
 
 def within(loads, begin, end):
     """The parts of the loads that are inside the run."""
-    cut = [Load(max(l.start, begin), min(l.end, end), l.kind, l.notes) for l in loads]
-    return [l for l in cut if l.end > l.start or (l.notes and begin <= l.start <= end)]
+    return [replace(l, start=max(l.start, begin), end=min(l.end, end)) for l in loads if l.end > begin and l.start < end]
+
+
+def total(loads):
+    return sum(l.length for l in loads if l.use)
+
+
+def margin(loads, fps, usual=0):
+    """How far off the sum of the loads may be, in seconds. The numbers come from the comparisons in README.md.
+
+    Loads of the same kind may all be off to the same side, while one kind knows nothing of another. usual: how many
+    loads the run should have. The ones missing are most likely rooms."""
+    each = {"room": 0.004 if fps > 50 else 0.006, "before crawl": 0.02, "after crawl": 0.008, "title": 0.1, "closed game": 0.5}
+    kinds, used = {}, [l for l in loads if l.use]
+    for l in used:
+        off = l.length / (1 if fps > 50 else 2) if l.kind == "short" else max(0.25, l.length / 5) if l.kind == "not seen" else each.get(l.kind, 0.03)
+        if l.kind == "after crawl" and l.length > 0.5:
+            off = l.length / 2  # an overlay may hide the text, and then its time counts as a load
+        kinds[l.kind] = kinds.get(l.kind, 0) + off
+    kinds["missing"] = 0.1 * max(0, usual - len(used))
+    return sum(off * off for off in kinds.values()) ** 0.5
+
+
+def unseen(loads, count):
+    """Loads for the intro texts that were not found, out of the count that the run has to show.
+
+    An episode's first chapter may open on stars much like those of its text, and an alert may cover any."""
+    texts = [l.start for l in loads if l.kind == "before crawl"]
+    missing, out = count - len(texts), []
+    if not 0 < missing <= 3:
+        return out
+    menus = [l.end for l in loads if l.use and l.kind in ("New Game", "Diner")]
+    first = [t for t in menus if not any(t < x < t + 60 for x in texts)]
+    after = [min((t - m for m in menus if m < t), default=99) for t in texts]
+    each = [sum(l.length for l in loads if x <= l.start < x + 30 and l.kind.endswith("crawl")) for x in texts]
+    for i in range(missing):
+        early = i < len(first)  # the first chapter of an episode has little left to load
+        same = [e for e, a in zip(each, after) if (a < 60) == early] or [0.25]
+        gaps = sorted(zip([loads[0].start, *texts], [*texts, loads[-1].end]), key=lambda g: g[0] - g[1])
+        at = first[i] + 10 if early else sum(gaps[i - len(first)]) / 2
+        out.append(Load(at, at + float(np.median(same)), "not seen", ["an intro text was not found, so this is what they usually take"]))
+    return out
+
+
+# A longer one is more likely a mistake.
+LONGEST = {"room": 6, "before crawl": 5, "after crawl": 5, "New Game": 4, "Diner": 4, "closed game": 10.1}
+
+# What a whole run has to show, by category: intro texts and loads, short ones too.
+EXPECTED = {"Any%": (17, 145)}
 
 
 def split_loads(path):
@@ -345,54 +705,195 @@ def write_report(path, video, crop, loads, summary):
     for i, l in enumerate(loads):
         note = "<br>Check: " + html.escape("; ".join(l.notes)) if l.notes else ""
         a, b = (f'<img alt="" src="data:image/jpeg;base64,{x}">' for x in shots[2 * i : 2 * i + 2])
-        out.append(f"<tr{' class=check' if l.notes else ''}><td>{i + 1}<td>{clock(l.start)}<br><b>{l.length:.3f} s</b>"
+        length = f"<b>{l.length:.3f} s</b>" if l.use else f"<s>{l.length:.3f} s</s>"
+        out.append(f"<tr{' class=check' if l.notes else ''}><td>{i + 1}<td>{clock(l.start)}<br>{length}"
                    f"<td>{html.escape(l.kind)}{note}<td>{a}<td>{b}")
     with open(path, "w") as f:
         f.write("\n".join(out) + "</table>\n")
 
 
+def retime(video, a):
+    """Everything for one run: (loads, summary lines, crop, numbers for the batch table)."""
+    if not os.path.exists(video):
+        sys.exit(f"there is no {video}")
+    w, h, fps, length = probe(video)
+    fps, crop, told, look = a.fps or fps, a.crop, [], []
+    if not crop and not a.from_csv:
+        end = a.end or (a.start + a.rta if a.start is not None and a.rta else length)
+        found = find_picture(video, w, h, a.start or 0.0, min(end, length))
+        if not found:
+            sys.exit("could not find the game's picture, give --crop")
+        x, y, cw, ch = found
+        crop = f"{cw}:{ch}:{x}:{y}"
+        told.append(f"Picture found at --crop {crop}")
+        if not 1.2 < cw / ch < 1.85:  # runners play in windows of many shapes
+            look.append(f"the picture found has an odd shape: {crop}")
+    start, end, spread = a.start, a.end, 0.0
+    if a.from_csv:
+        loads = read_csv(a.from_csv)
+    else:
+        begin = max(0.0, start - 5) if start is not None else 0.0
+        stop = end or (start + a.rta if start is not None and a.rta else length)
+        finder = Finder(*profiles(video, fps, crop, begin, stop + 3 - begin), fps, a.game_fps)
+        loads = [replace(l, start=l.start + begin, end=l.end + begin) for l in finder.loads()]
+        if not a.game_fps:
+            told.append(f"The game seems to run at {finder.game_fps} fps" if fps >= 50 else
+                        "Took the game's frame rate as 60, which a 30 fps video can't show")
+    if start is None:
+        games = [l for l in loads if l.kind == "New Game"]
+        if a.rta:  # a reset before the run also has a New Game
+            games = [l for l in games if l.start - BEFORE_NEW_GAME + a.rta <= length + 1]
+        if games:
+            start = games[-1].start - BEFORE_NEW_GAME
+            told.append(f"The run starts with New Game at {clock(start)}" + (f", the last of {len(games)}" if len(games) > 1 else ""))
+        else:
+            start = 0.0
+            if a.rta and length > a.rta:  # any start that leaves room for the run
+                sums = [total(within(loads, t, t + a.rta)) for t in np.linspace(0, length - a.rta, 200)]
+                start = float(np.linspace(0, length - a.rta, 200)[np.argmin(np.abs(np.array(sums) - (min(sums) + max(sums)) / 2))])
+                spread = (max(sums) - min(sums)) / 2
+                told.append("No New Game found, so every start was tried that leaves room for the run")
+            else:
+                look.append("no New Game found, and the video is shorter than the run")
+    end = end or (start + a.rta if a.rta else length)
+    loads = within(loads, start, end)
+    if not any(l.use for l in loads):
+        sys.exit("found no loads: is this a run on PC, and does --crop show only the game?")
+    texts, usual = EXPECTED.get(a.category, (0, 0))
+    if not a.from_csv:
+        loads = sorted(loads + unseen(loads, texts), key=lambda l: l.start)
+    removed, rta = total(loads), a.rta or end - start
+    off = margin(loads, fps, usual) + spread
+    if end > length + 1:
+        look.append(f"the video ends {end - length:.0f} s before the run")
+    if off > a.limit:
+        look.append(f"the margin is over {a.limit:g} s")
+    look += [f"{l.notes[0]}, at {clock(l.start)}" for l in loads if l.kind == "closed game" and l.notes]
+    look += [f"{l.kind} of {l.length:.1f} s at {clock(l.start)}" for l in loads if l.use and l.length > LONGEST.get(l.kind, 3)]
+    crawls, count = sum(l.kind in ("before crawl", "not seen") for l in loads), sum(l.use for l in loads)
+    if texts and crawls not in (texts, texts + 1):  # an episode's ending can look like one more, of 0.2 s
+        look.append(f"{crawls} intro texts instead of {texts}")
+    if count < 0.8 * usual:
+        look.append(f"{count} loads instead of about {usual}")
+    told += [f"Real time {clock(rta)}, {count} loads of {removed:.2f} s in total",
+             f"Without loads {clock(rta - removed)}, give or take {off:.1f} s",
+             "Look at it: " + "; ".join(look) if look else "Good"]
+    if a.splits:
+        at = start
+        splits = split_loads(a.splits)
+        for name, real, truth in splits:
+            mine = total(within(loads, at, at + real))
+            told.append(f"{name}: video {mine:.3f} s, autosplitter {truth:.3f} s, difference {mine - truth:+.3f} s")
+            at += real
+        told.append(f"Difference over the run: {removed - sum(t for *_, t in splits):+.3f} s")
+    return loads, told, crop, [clock(rta), f"{removed:.2f}", clock(rta - removed), f"{off:.1f}", count, crop or "", "; ".join(look) or "good"]
+
+
+def download(url, folder, browser):
+    """Fetches the picture of a video, without sound: the path of the file."""
+    if shutil.which("uvx"):  # with what it takes to read a browser's login, which an installed yt-dlp may lack
+        cmd = ["uvx", "-q", "--from", "yt-dlp[default,secretstorage]", "yt-dlp"]
+    elif shutil.which("yt-dlp"):
+        cmd = ["yt-dlp"]
+    else:
+        raise OSError("links need yt-dlp or uv")
+    # At least 480p, as less hides too much, and the most frames per second.
+    cmd += ["--ignore-config", "--no-playlist", "--no-warnings", "--no-progress", "--use-extractors", "default,-generic",
+            "-f", "bv*[height<=720]/b[height<=720]/bv*/b", "-S", "fps,res,vcodec:h264", "-o", os.path.join(folder, "video.%(ext)s")]
+    cmd += ["--cookies-from-browser", browser] if browser else []
+    done = subprocess.run([*cmd, "--", url], stdin=subprocess.DEVNULL, capture_output=True, text=True)
+    files = [f for f in os.listdir(folder) if f.startswith("video.") and not f.endswith((".part", ".ytdl"))]
+    if done.returncode or len(files) != 1:
+        raise OSError((done.stderr.strip().splitlines() or ["the video could not be downloaded"])[-1])
+    return os.path.join(folder, files[0])
+
+
+COLUMNS = ["run", "rta", "loads", "without loads", "margin", "count", "crop", "verdict"]
+
+
+def batch(path, out, a):
+    """Retimes every line of a CSV with a video column: a file, or a link that is downloaded and then deleted again.
+
+    Runs that are in the summary already are skipped, so a stopped batch goes on where it was."""
+    os.makedirs(out, exist_ok=True)
+    with open(path, newline="") as f:
+        jobs = list(csv.DictReader(f))
+    base, lock, summary = os.path.dirname(os.path.abspath(path)), threading.Lock(), os.path.join(out, "summary.csv")
+    name = lambda j: j.get("run") or os.path.splitext(os.path.basename(j["video"]))[0]
+    names = [name(j) for j in jobs]
+    if len(set(names)) < len(names):
+        sys.exit("two runs have the same name, which their reports would share: add a run column")
+    if any(not re.fullmatch(r"[\w. -]+", n) for n in names):
+        sys.exit("a run's name may only have letters, digits, spaces, dots and dashes")
+    rows = {}
+    if os.path.exists(summary):
+        with open(summary, newline="") as f:
+            rows = {r["run"]: r for r in csv.DictReader(f) if r["verdict"] and not r["verdict"].startswith("failed")}
+
+    def one(job):
+        n = name(job)
+        with tempfile.TemporaryDirectory(dir=out, prefix=".video-") as folder:
+            cmd = [sys.executable, os.path.abspath(__file__), "", "--row", "--limit", str(a.limit),
+                   "--csv", os.path.join(out, n + ".csv"), "--report", os.path.join(out, n + ".html")]
+            for key in ("rta", "start", "end", "crop", "game_fps", "category", "splits"):
+                if value := (job.get(key) or "").strip():
+                    cmd += ["--" + key.replace("_", "-"), os.path.join(base, value) if key == "splits" else value]
+            try:
+                link = job["video"].startswith(("https://", "http://"))
+                cmd[2] = download(job["video"], folder, a.browser) if link else os.path.join(base, job["video"])
+                done = subprocess.run(cmd, capture_output=True, text=True)
+                if done.returncode:
+                    raise OSError((done.stderr.strip().splitlines() or ["no reason given"])[-1])
+                row = json.loads(done.stdout.splitlines()[-1])
+            except OSError as e:
+                row = [""] * 6 + [f"failed: {e}"]
+        with lock:
+            rows[n] = dict(zip(COLUMNS, [n, *map(str, row)]))
+            with open(summary, "w", newline="") as f:
+                w = csv.DictWriter(f, COLUMNS)
+                w.writeheader()
+                w.writerows(rows[x] for x in names if x in rows)
+            print(f"{n}: " + (f"{row[2]} without loads, give or take {row[3]} s, " if row[2] else "") + row[-1], flush=True)
+
+    with ThreadPoolExecutor(a.jobs) as pool:
+        list(pool.map(one, [j for j in jobs if name(j) not in rows]))
+    verdicts = [r["verdict"] for r in rows.values()]
+    print(f"{verdicts.count('good')} of {len(jobs)} runs are good, the others are for a person to look at")
+    return any(v.startswith("failed") for v in verdicts)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("video")
-    ap.add_argument("--crop", help="the game's picture as WIDTH:HEIGHT:X:Y in the video, with its own black bars")
-    ap.add_argument("--start", type=seconds, default=0.0, help="when the run starts in the video")
+    ap.add_argument("video", help="a video, or with --batch a CSV of them")
+    ap.add_argument("--rta", type=seconds, help="the run's time on the board; the run then ends that long after its start")
+    ap.add_argument("--start", type=seconds, help="when the run starts in the video (default: found by New Game)")
     ap.add_argument("--end", type=seconds, help="when the run ends in the video")
-    ap.add_argument("--rta", type=seconds, help="the run's time on the board (default: --end minus --start)")
+    ap.add_argument("--crop", help="the game's picture as WIDTH:HEIGHT:X:Y, with its own black bars (default: found)")
     ap.add_argument("--fps", type=float, help="the video's frame rate, if it is not found right")
-    ap.add_argument("--game-fps", type=float, default=60, help="the frame rate the game ran at (default 60)")
+    ap.add_argument("--game-fps", type=float, help="the frame rate the game ran at (default: found, or 60)")
+    ap.add_argument("--category", help="the category on the board, to check that a run has everything")
+    ap.add_argument("--limit", type=float, default=2, help="the margin in seconds above which a person has to look (default 2)")
     ap.add_argument("--csv", help="write the loads here")
     ap.add_argument("--from-csv", help="don't look for loads, use this list (after correcting it by hand)")
     ap.add_argument("--report", help="write a page with pictures of every load here")
     ap.add_argument("--splits", help="compare with the loads the autosplitter removed, from a LiveSplit .lss")
+    ap.add_argument("--batch", metavar="DIR", help="retime every run in the CSV and write the results here")
+    ap.add_argument("--browser", help="with --batch, a browser to take the login for videos from, as in yt-dlp's --cookies-from-browser")
+    ap.add_argument("--jobs", type=int, default=2, help="videos at once with --batch (default 2)")
+    ap.add_argument("--row", action="store_true", help=argparse.SUPPRESS)
     a = ap.parse_args()
-
-    *_, fps, length = probe(a.video)
-    fps, end = a.fps or fps, a.end or length
-    if a.from_csv:
-        loads = within(read_csv(a.from_csv), a.start, end)
-    else:
-        begin = max(0.0, a.start - 5)
-        found = Finder(*profiles(a.video, fps, a.crop, begin, end + 3 - begin), fps, a.game_fps).loads()
-        loads = within([Load(l.start + begin, l.end + begin, l.kind, l.notes) for l in found], a.start, end)
+    if a.batch:
+        sys.exit(batch(a.video, a.batch, a))
+    loads, summary, crop, row = retime(a.video, a)
     for l in loads:
         print(f"{clock(l.start)}  {l.length:7.3f}  {l.kind:12}  {'; '.join(l.notes)}")
-
-    removed, rta = sum(l.length for l in loads), a.rta or end - a.start
-    summary = [f"Real time {clock(rta)}, loads {removed:.3f} s, without loads {clock(rta - removed)}",
-               f"{len(loads)} loads, {sum(bool(l.notes) for l in loads)} to check by hand"]
-    if a.splits:
-        at = a.start
-        for name, real, truth in split_loads(a.splits):
-            mine = sum(l.length for l in within(loads, at, at + real))
-            summary.append(f"{name}: video {mine:.3f} s, autosplitter {truth:.3f} s, difference {mine - truth:+.3f} s")
-            at += real
-        truth = sum(t for *_, t in split_loads(a.splits))
-        summary.append(f"Difference over the run: {removed - truth:+.3f} s")
     print("\n" + "\n".join(summary))
     if a.csv:
         write_csv(a.csv, loads)
-    if a.report:
-        write_report(a.report, a.video, a.crop, loads, summary)
+    if a.report and not (a.row and row[-1] == "good"):  # the pictures take a while
+        write_report(a.report, a.video, crop, loads, summary)
+    if a.row:
+        print(json.dumps(row))
 
 
 if __name__ == "__main__":

@@ -104,6 +104,9 @@ The game tells when it loads: it either steps a level frame by frame, or it does
 
 So a slow computer or disk costs nothing, and waiting on the intro text or the legal screens still does.
 
+Saving runs too, by hand or by itself. Once you have picked a slot, the game also saves after every chapter, which takes
+4.2 seconds on every PC. Cancel the menu to save each time to avoid that.
+
 LiveSplit One looks for new programs about once a second. After the game is started again, Game Time can go on up to
 about a second late.
 
