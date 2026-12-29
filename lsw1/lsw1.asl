@@ -31,7 +31,7 @@ startup {
     settings.Add("ruinwarp", false, "On the Ruin wrong warps to the endings (NG+)", "split_options");
     settings.SetToolTip("ruinwarp", "The wrong warps from Ruin of the Jedi to the Episode I and II endings.");
 
-    settings.Add("end_options", true, "Split on the final hit, not after the cutscene that follows it");
+    settings.Add("end_options", true, "Split on the final hit");
     settings.Add("maul", true, "Darth Maul (Any%)", "end_options");
     settings.SetToolTip("maul", "Tick the chapter your run ends on. A chapter still splits only once.");
     settings.Add("vader", false, "Darth Vader (All Minikits)", "end_options");
