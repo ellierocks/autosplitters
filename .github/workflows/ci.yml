@@ -31,3 +31,8 @@ jobs:
       # Tests run on the host; the no_std lib itself only links for wasm, hence --tests for clippy.
       - run: cargo test --workspace --target x86_64-unknown-linux-gnu --locked
       - run: cargo clippy --workspace --target x86_64-unknown-linux-gnu --locked --tests -- -D warnings
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+      # The desktop LiveSplit script has to act the same as the Rust one.
+      - run: tools/asl-check/run.sh

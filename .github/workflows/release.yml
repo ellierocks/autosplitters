@@ -4,7 +4,7 @@ name: release
 # This job builds that splitter's .wasm (plus its .asl, if it ships one) and puts them on the release.
 on:
   push:
-    tags: ["lsw1-v*", "lsw1-pc-v*", "sadx-v*"]
+    tags: ["lsw1-v*", "sadx-v*"]
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -35,7 +35,7 @@ jobs:
           wasm="target/wasm32-unknown-unknown/release/$(echo "$crate" | tr - _).wasm"
           cp "$wasm" .
           files=$(basename "$wasm")
-          # A splitter may also ship the ASL it was ported from; lsw1 supports both.
+          # A splitter may also ship an ASL for desktop LiveSplit, like lsw1.
           for asl in "$dir"/*.asl; do
             [ -e "$asl" ] || continue
             cp "$asl" .

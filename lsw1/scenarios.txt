@@ -1,0 +1,300 @@
+# What the timer must do, for both `src/rules.rs` and `lsw1.asl`, on every version of the game.
+#
+# "== name" starts a scenario with the default settings, on the title screen, with the timer not
+# running. "+id" and "-id" switch settings, "run" starts the timer by hand and "stop" resets it.
+# Every other line changes what the game has in memory and holds it for some seconds. The action
+# after => must come at once and only once; without one, nothing may happen. `scene` is the index of
+# the cutscene that started, `playing` whether it still plays.
+
+== New Game starts, and holding its request doesn't start again
+1 request=123 => start
+1 level=123
+3 request=-1
+
+== New Game starts after a save was loaded
+1 slot=2
+1 slot=-1 request=123 => start
+
+== loading a save doesn't start
+1 slot=2
+1 request=123
+3 level=123
+1 request=-1
+
+== leaving a level for the Diner doesn't start
+5 level=3
+1 request=123
+3 level=123 request=-1
+
+== New Game can be switched off
+-newgame
+1 request=123
+
+== the title screen resets
+run
+5 level=123
+0.6 request=124 => reset
+3 level=124 request=-1
+
+== the title screen reset can be switched off
+-resetonmenu
+run
+5 level=123
+0.6 request=124
+3 level=124 request=-1
+
+== NG+ goes through the title screen, and New Game restarts
++ngplus
+run
+5 level=123
+0.6 request=124
+5 level=124 request=-1
+1 request=123 => restart
+
+== NG+ without the New Game start only resets
++ngplus
+-newgame
+run
+5 level=124
+1 request=123 => reset
+
+== Free Play starts at the wipe to the level, however fast it loads
++freeplay
+5 level=123 door=door_to_E1_01
+0.1 request=8 door=
+0.1 level=8
+5 request=-1 => start
+1 request=9 door=door_into_ruins1
+1 level=9
+1 request=-1
+
+== Free Play doesn't start on the title screen, in the Diner or between rooms
++freeplay
+5 door=
+5 level=123 door=door_to_E1_01
+1 request=124 door=
+5 level=124 request=-1
+5 level=8
+1 request=9
+1 level=9
+5 request=-1
+
+== Rush runs start when the countdown ends
++rushstart
+3 level=26
+1 request=27
+0.2 level=27 countdown=0
+1 countdown=3 request=-1
+1 countdown=1.5
+1 countdown=0.01
+1 countdown=-0.005 => start
+5 countdown=-1
+
+== what an earlier race left behind doesn't start a run
++rushstart
+3 level=26 countdown=-0.005
+0.2 level=27
+1 countdown=1000
+1 countdown=0
+
+== a chapter splits once, at its outro
+run
+5 level=4
+1 request=5 => split
+5 level=5 request=-1
+1 request=6
+5 level=6 request=-1
+1 request=123
+9 level=123 request=-1
+
+== a chapter without an outro splits at its status screen
+run
+5 level=103
+1 request=104 => split
+5 level=104 request=-1
+1 request=123
+5 level=123 request=-1
+1 request=100
+5 level=100 request=-1
+5 level=103
+1 request=104 => split
+
+== chapters that follow each other each split (Nocuts Noships)
+run
+5 level=4
+1 request=6 => split
+5 level=8 request=-1
+5 level=11
+1 request=13 => split
+
+== chapters that Nocuts Noships skips don't split
+run
+5 level=20
+1 request=21 => split
+5 level=36 request=-1
+5 level=123
+1 request=86
+5 level=88 request=-1
+
+== Dooku's outro ends NoCut runs without a setting
+run
+9 level=81 door=door_main_in
+1 request=82 => split
+5 level=82 request=-1 scene=63 playing=1
+1 request=83
+5 level=83 request=-1
+
+== Maul splits on the final hit, and not again at the status screen
+run
+9 level=49 door=door_8
+3 scene=37 playing=1 => split
+9 playing=0
+1 request=50
+5 level=50 request=-1
+
+== Maul splits at the status screen when the final hit is off
+-maul
+run
+9 level=49 door=door_8
+9 scene=37 playing=1
+1 playing=0 request=50 => split
+
+== Nocuts Noships ends the final scene on its first frame
+run
+9 level=49 door=door_8
+2 scene=37 playing=0 => split
+
+== other scenes in a final chapter don't split
++vader
++anh
++rushend
+run
+9 level=44
+9 scene=36 playing=1
+9 level=113 scene=87
+9 playing=0
+9 scene=88 playing=1
+9 level=76 scene=56
+9 level=77 door=GunshipA_B scene=57
+9 level=120 door=door_from_room2 scene=94
+
+== a scene that is already over when the level loads doesn't split
+run
+5 level=123 scene=37
+5 level=49 door=door_8
+
+== Vader, for either pair of players
++vader
+run
+9 level=114 door=door_fight
+9 scene=89 playing=1 => split
+9 level=123 playing=0
+9 level=114
+9 scene=90 playing=1 => split
+
+== A New Hope
++anh
+run
+9 level=120 door=door_from_room2
+9 scene=95 playing=1 => split
+1 request=122
+
+== Gunship Cavalry splits on the last hit, not in the scene on the way in
++rushend
+run
+2 level=77 door=GunshipA_B
+2 scene=57 playing=1
+2 playing=0
+9 scene=59 playing=1 => split
+1 playing=0 request=78
+
+== the scene pointer flickers on PC
+run
+9 level=49 door=door_8
+3 scene=37 playing=1 => split
+0.05 scene=none playing=0
+3 scene=37 playing=1
+
+== rooms are off by default
+run
+5 level=2
+5 door=door_to_hangar
+
+== a room splits once per visit
++room
+run
+5 level=88
+3 door=door_grev => split
+3 door=door_x
+3 door=door_grev
+5 level=123 door=
+5 level=88
+3 door=door_grev => split
+
+== doors only count in their own chapter
++room
+run
+5 level=66
+3 door=door_3
+3 door=door_8
+
+== a room can split when its door is left
++room
+run
+5 level=55
+3 door=door10out => split
+3 door=door_x => split
+
+== a room can split when its level loads
++room
+run
+5 level=47 door=door_x
+3 door=door_3 => split
+3 door=
+3 level=48 => split
+3 level=47
+3 level=48
+
+== the podrace splits on laps 2 and 3, then at its end
++room
+run
+5 level=27
+5 door=door_B => split
+5 door=door_C
+5 door=door_B => split
+5 door=door_C
+5 door=door_B
+1 request=30 => split
+
+== the Ruin wrong warps
++ruinwarp
+run
+5 level=107
+5 door=door_to_archive
+1 door= request=51 => split
+
+== leaving Ruin some other way is no wrong warp
++ruinwarp
+run
+5 level=107
+5 door=door_to_archive
+5 door=door_x
+5 door=door_to_archive
+1 door= request=123
+
+== Podrace's co-op rollback replays a room, a chapter's end and a final hit
++room
+run
+5 level=2
+0.03 door=door_to_hangar => split
+0.03 door=
+0.03 door=door_to_hangar
+0.03 door=
+3 door=door_to_hangar
+0.03 level=4 request=5 => split
+0.03 request=-1
+3 request=5
+9 level=49 request=-1 door=door_8 => split
+0.03 scene=37 playing=1 => split
+0.03 scene=none playing=0
+3 scene=37 playing=1
