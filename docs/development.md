@@ -40,6 +40,7 @@ cargo fmt --all --check
 cargo test --workspace --target x86_64-unknown-linux-gnu --locked                     # tests run on the host
 cargo clippy --workspace --target x86_64-unknown-linux-gnu --locked --tests -- -D warnings
 tools/asl-check/run.sh                        # compiles lsw1.asl and runs lsw1/scenarios.txt through it; needs .NET 10
+python3 -m unittest discover tools/retime     # the tool that finds loads in videos; needs numpy
 ```
 
 The Rust toolchain is pinned in `rust-toolchain.toml`; Renovate bumps it.
