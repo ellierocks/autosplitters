@@ -12,8 +12,10 @@ It prints the time without loads, how far off that may be, and a verdict: `Good`
 
 - **The game's picture** in the video is the biggest area that keeps changing. `--crop` sets it by hand, with the
   game's own black bars.
-- **The start** is the last New Game that leaves room for the run. Without a New Game, every start that fits is
-  tried and what that changes goes into the margin. `--start` sets it.
+- **The start** is the last New Game that leaves room for the run and shows about as many intro texts as it should.
+  Free Play starts as the picture wipes to its first level, and Minikit Rush after the intro of its first, so
+  `--category` matters. If a video shows several runs, `--near` says about when the right one starts. If no start is
+  found, every one that fits is tried and what that changes goes into the margin. `--start` sets it.
 - **The game's frame rate** is seen in a 60 fps video. A 30 fps video can't show it, so 60 is taken. Give
   `--game-fps 30` if the runner's game ran at 30: it costs 17 ms a room.
 
@@ -23,7 +25,7 @@ An hour takes about 3 minutes at 720p60 and 1 GB of memory.
 
 ```sh
 python3 board.py runs.csv                         # every full-game PC run on speedrun.com
-python3 retime.py runs.csv --batch results --jobs 3
+python3 retime.py runs.csv --batch results --jobs 3 --keep kept
 python3 sheet.py runs.csv results/summary.csv loadless.csv   # a spreadsheet for the board
 ```
 
@@ -33,16 +35,23 @@ Each video is downloaded without sound (with uv or yt-dlp), retimed and deleted 
 meanwhile. `--jobs` is how many are decoded at once, which is nearly all of the work. `results/summary.csv`
 has a line per run. A run to look at also gets a page with pictures of every load. Start the same command again to go on
 after a stop or to retry failures. YouTube may want a login: `--browser firefox` takes it from a browser, as in yt-dlp's
-`--cookies-from-browser`.
+`--cookies-from-browser`. A link that starts at a time, as in `?t=542`, says which run of a long video is meant.
 
-`sheet.py` puts each result next to its run, by time without loads. It adds the time in whole seconds, the nearest, and
-marks a run whose margin reaches that of one above it, as the video can't tell which of the two was faster.
+`--keep` keeps what each video decodes to, about 150 MB per hour. With that, the same runs are measured again in
+seconds and without their videos, into another folder, when the tool has changed.
+
+`sheet.py` puts each result next to its run, by time without loads. A run that came out Good gets a place and its
+time in whole seconds, the nearest, and a mark if its margin reaches that of a run above it, as the video can't tell
+which of the two was faster. The others follow with why not: like a run without a video, they keep their real time
+unless a person retimes them.
 
 The CSV can also be written by hand. It needs a `video` column with files or links, and takes `run` (a name), `rta`,
 `category`, `start`, `end`, `crop`, `game_fps` and `splits`.
 
-**Good** means that the margin is at most 2 s (`--limit`), and that an Any% run shows its 17 intro texts and about as
-many loads as the others. For the rest, open the page, correct the run's list (`no` in `use` leaves a load out, and
+**Good** means that the margin is at most 2 s (`--limit`), that the run shows the intro texts of its category and
+about as many loads as others in it, and that every time the game was closed can be seen. Any%, Glitchless and No OoB
+show 17 texts, All Levels 18, Free Play 13 and Minikit Rush 16. All Minikits and 100% depend on the route, so only
+far too few are caught there. For the rest, open the page, correct the run's list (`no` in `use` leaves a load out, and
 lines can be changed or added) and add it up again:
 
 ```sh
@@ -62,12 +71,17 @@ would have removed:
 | Before a crawl | The status screen asks for the next chapter | "Press START" shows |
 | After a crawl | 1 s after START was pressed, when the text has faded | First frame of the wipe |
 | New Game | The menu has wiped out | First frame of the wipe |
-| Diner | 0.12 s before its two icons | First frame of the wipe |
+| Diner | 0.12 s before its two icons, or 0.16 s after the stars have gone black if it shows none | First frame of the wipe |
+| Diner, without a status screen | The picture has gone black as a room comes in | First frame of the wipe |
 | Title | "A long time ago..." starts to fade | First frame of the wipe |
 | Closed game | The window is gone, at most 10 s before the end | The first legal screen starts to fade in |
 
 A wipe within a level also stands still, for two frames, but starts at the edge of the screen. After a load it is
 already further. Where a level opens in black on black, the wipe's speed tells when it really began.
+
+A level in Free Play starts like a chapter, with an intro text. The game asks for it 1.5 s after the chosen characters
+begin to leave the screen, which is 0.1 s after the last one is gone. That is what its code says, and their flight in
+a video fits it within a frame.
 
 The status screen between two chapters waits before it asks for the next one: 0.1 s after the menu to save is closed,
 or 4.2 s after its icons have faded if the game saves by itself, which it does once a slot was picked. That is a fixed
@@ -82,10 +96,17 @@ Some things can't be seen, so they are estimated and widen the margin:
   as the others in the run (`not seen`).
 - **A closed game** counts from 0.4 s after its window went, which is about when the game itself is gone. That is
   seen when the game was closed right after saving, or when the recording goes black after the game's last wipe. A
-  recording that shows the desktop instead is for a person to look at, unless nothing moved for the 10 s that count
-  at most.
+  recording that shows the desktop instead is for a person to look at, unless little more than a pointer moved for
+  the 10 s that count at most. Nobody stands around for that long in a run, so the game was gone by then.
+- **A game that starts without its legal screens being found** was closed for a time that can't be seen. That run
+  is for a person to look at, unless the recording was black for so long before the title that the game was gone for
+  more than the 10 s anyway. Some recordings only show the game again from NVIDIA's film.
+- **A game that starts but loads no Diner** is for a person to look at too: from its menu it can only go on into the
+  Diner, so that load was missed.
 
-Finds that are probably not loads are listed, but not counted.
+Finds that are probably not loads are listed, but not counted: a blank screen on which something moves, as the game
+stands still while it loads, and what looks like the title with no closed game before it and no Diner after it, which
+is play in the dark out of bounds.
 
 ## Checked
 
@@ -111,6 +132,10 @@ python3 retime.py new-run.mp4 --rta 58:12 --splits new-run.lss
 ## What it can't do
 
 - **See the game under an overlay.** A stream alert or an input display can hide a load. Things that are always there,
-  like a timer or a frame counter, are ignored.
+  like a timer, are ignored. So is a number in a corner that changes now and then, like a frame counter, which would
+  otherwise cut short every load that it changes in. And so is what stays through a dark screen, like a chat box, also
+  when a line is added to it there.
+- **Read every old recording.** Runs from 2015 that start at a level's door, show the game in another language or let
+  every intro text run out come out with too few texts, and keep their real time.
 - **See rooms that open in the dark** reliably. The number of loads shows it when many are missing.
 - **Tell what a still picture means** when the game hangs. It counts as a load if a new room follows.

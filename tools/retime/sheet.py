@@ -18,8 +18,10 @@ def whole(t):
 
 
 def sheet(runs, results):
-    """A line per run, by category and time without loads. Runs without a result come last in their category.
+    """A line per run, by category and time without loads.
 
+    Only a run that came out good gets a place and a time in whole seconds. The others follow in their category with
+    what was measured and why it can't be trusted: like a run without a video, they keep their real time.
     "was" is the place by the board's time among these runs. A run whose time less its margin reaches into the time
     plus margin of one above it is marked, as the video can't tell which of the two was faster."""
     results = {r["run"]: r for r in results}
@@ -31,7 +33,7 @@ def sheet(runs, results):
         timed, rest = [], []
         for run in group:
             result = results.get(run["run"])
-            if result and result["without loads"]:
+            if result and result["without loads"] and result["verdict"].startswith("good"):
                 timed.append((seconds(result["without loads"]), run, result))
             else:
                 rest.append((run, result))
@@ -42,7 +44,9 @@ def sheet(runs, results):
                           "rounded": whole(t), "order": CLOSE if t - off < reach else "", "verdict": result["verdict"],
                           **about(run, was)})
             reach = max(reach, t + off)
-        lines += [{"verdict": result["verdict"] if result else "not retimed", **about(run, was)} for run, result in rest]
+        for run, result in sorted(rest, key=lambda x: was[x[0]["run"]]):
+            measured = {k: result[k] for k in ("loads", "without loads", "margin")} if result else {}
+            lines.append({**measured, "verdict": result["verdict"] if result else "not retimed", **about(run, was)})
     return lines
 
 
@@ -68,8 +72,9 @@ def main():
         out = csv.DictWriter(f, COLUMNS, restval="")
         out.writeheader()
         out.writerows(lines)
-    good = sum(l["verdict"] == "good" for l in lines)
-    print(f"{len(lines)} runs written, {good} of them good and {sum(bool(l.get('order')) for l in lines)} too close to order")
+    good = sum(bool(l.get("place")) for l in lines)
+    print(f"{len(lines)} runs written: {good} have a time without loads, {sum(bool(l.get('order')) for l in lines)} of them "
+          f"too close to order, and {len(lines) - good} keep their real time")
 
 
 if __name__ == "__main__":

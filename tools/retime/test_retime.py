@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -97,6 +98,20 @@ class Loads(unittest.TestCase):
                     (load,) = v.loads()
                     self.near(load, "room", start, end, 0.02)
 
+    def test_frame_counter(self):
+        """A number in a corner that changes now and then, also while a load stands still, is not the game moving."""
+        v = Video()
+        v.show(STARS, 17)
+        v.wipe(scene(), STARS, 2.0, first=0.16)
+        v.play(scene(), 1)
+        start, stands = v.now - 1 / 60, len(v.frames)
+        end = v.room(scene(), 0.1)
+        for k in range(len(v.frames)):
+            v.frames[k] = v.frames[k].copy()
+            v.frames[k][8:14, 148:156] = 230 if (k - stands + 1) // 4 % 2 else 120  # it changes as the picture stands
+        load = v.loads()[-1]
+        self.near(load, "room", start, end, 0.02)
+
     def test_star_field(self):
         v = Video()
         v.play(scene(), 1)
@@ -168,6 +183,26 @@ class Loads(unittest.TestCase):
                 (load,) = v.loads()
                 self.near(load, "chapter", start, end, 0.05)
 
+    def test_level_left_for_the_diner(self):
+        """Without a status screen it goes black as a room comes in, and the Diner only loads once that is over."""
+        for side in "lt":
+            with self.subTest(side=side):
+                v, after = Video(), scene()
+                v.play(scene(), 1)
+                frozen = v.now - 1 / 60
+                old = v.frames[-1]
+                v.show(old, 0.1)
+                wipes = v.now
+                v.wipe(BLACK, old, 1.0, side, first=0.04)
+                start = v.now
+                v.show(BLACK, 0.75)
+                end = v.now
+                v.wipe(after, BLACK, 2.0, first=0.16)
+                v.play(after, 1)
+                room, diner = v.loads()
+                self.near(room, "room", frozen, wipes, 0.02)
+                self.near(diner, "chapter", start, end, 0.07)
+
     def test_crawl(self):
         """A crawl counts from when START works until its text has faded, and what loads around it doesn't."""
         v, after = Video(), scene()
@@ -189,6 +224,60 @@ class Loads(unittest.TestCase):
         first, second = v.loads()
         self.near(first, "before crawl", start, possible)
         self.near(second, "after crawl", gone, end)
+
+    def test_chat_box(self):
+        """Words over the game that stay for a while and then change hide nothing."""
+        v, prompt, times, parts = Video(), STARS.copy(), [], [0]
+        prompt[13:18, 68:92] = 200
+        for _ in range(2):
+            v.play(scene(), 1)
+            v.show(words(30, 90), 1)
+            start = v.now - 1 / 60
+            v.show(STARS, 0.5)
+            possible = v.now
+            v.show(prompt, 0.4)
+            v.show(np.maximum(prompt, words(80, 100)), 1)
+            v.fade(words(80, 100), STARS, 0.84)
+            gone = v.now + 0.16
+            v.show(STARS, 0.56)
+            times.append((start, possible, gone, v.now))
+            v.wipe(scene(), STARS, 1.0, "b", first=0.04)
+            v.play(scene(), 1)
+            parts.append(len(v.frames))
+        for (a, b), (top, left) in zip(zip(parts, parts[1:]), ((96, 24), (86, 30))):
+            for k in range(a, b):
+                v.frames[k] = v.frames[k].copy()
+                v.frames[k][top : top + 14 : 3, left : left + 30] = 210
+        loads = v.loads()
+        self.assertEqual(len(loads), 4)
+        for (start, possible, gone, end), first, second in zip(times, loads[::2], loads[1::2]):
+            self.near(first, "before crawl", start, possible)
+            self.near(second, "after crawl", gone, end)
+
+    def test_chat_line_comes(self):
+        """One more line that comes while the screen is blank does not make that a room's still picture."""
+        v, prompt = Video(), STARS.copy()
+        prompt[13:18, 68:92] = 200
+        v.play(scene(), 1)
+        v.show(words(30, 90), 1)
+        start = v.now - 1 / 60
+        v.show(STARS, 0.5)
+        possible = v.now
+        v.show(prompt, 0.4)
+        v.show(np.maximum(prompt, words(80, 100)), 1)
+        v.fade(words(80, 100), STARS, 0.84)
+        gone = v.now + 0.16
+        v.show(STARS, 0.56)
+        end, came = v.now, len(v.frames) - 15
+        v.wipe(scene(), STARS, 1.0, "b", first=0.04)
+        v.play(scene(), 1)
+        for k in range(came, len(v.frames)):
+            v.frames[k] = v.frames[k].copy()
+            v.frames[k][96:110:3, 24:54] = 210
+        loads = v.loads()
+        self.assertEqual(len(loads), 2)
+        self.near(loads[0], "before crawl", start, possible)
+        self.near(loads[1], "after crawl", gone, end)
 
     def test_long_load_after_a_crawl(self):
         """It is only in doubt if START was not seen to go away when the text began to fade."""
@@ -351,6 +440,73 @@ class Loads(unittest.TestCase):
                 self.assertAlmostEqual(game.start, closed if black else desktop + 2, delta=0.05)
                 self.assertAlmostEqual(game.end, opened, delta=0.07)
 
+    def test_desktop_for_long(self):
+        """Little moves on a desktop. After ten seconds of that it no longer matters when the game went."""
+        v, room, legal, text = Video(), scene(), words(20, 100, BLACK), words(40, 60, BLACK, 10)
+        v.show(STARS, 1.5)
+        v.wipe(room, STARS, 2.0, first=0.16)
+        v.play(room, 1)
+        desktop = scene()
+        for k in range(12 * v.fps):
+            v.frames.append(desktop.copy())
+            v.frames[-1][50:54, 30 + k % 90 : 34 + k % 90] = 255  # a pointer
+        v.show(BLACK, 0.5)  # the game's new window
+        opened = v.now
+        v.fade(BLACK, legal, 0.5)
+        v.show(legal, 3.2)
+        v.fade(legal, BLACK, 0.5)
+        v.fade(BLACK, text, 0.5)
+        v.show(text, 2)
+        v.fade(text, BLACK, 0.9)
+        v.show(BLACK, 0.2)
+        v.wipe(scene(), BLACK, 2.0, first=0.16)
+        (game,) = [l for l in v.loads() if l.kind == "closed game"]
+        self.assertEqual((game.use, game.notes), (True, []))
+        self.assertAlmostEqual(game.length, retime.LONGEST_RESTART, delta=0.01)
+        self.assertAlmostEqual(game.end, opened, delta=0.07)
+
+    def test_first_screens_not_recorded(self):
+        """A recording may stay black until NVIDIA's film. A game that was gone for longer than counts is still known
+        to be, but not one that was gone for less."""
+        text, gone = words(40, 60, BLACK, 10), np.zeros((H, W), np.float32)
+        for black in (14, 3):
+            with self.subTest(black=black):
+                v, room = Video(), scene()
+                v.show(STARS, 1.5)
+                v.wipe(room, STARS, 2.0, first=0.16)
+                v.play(room, 1)
+                v.show(gone, black + 4.2)  # and then its legal screens, which the recording misses
+                v.play(scene(), 5)
+                v.fade(BLACK, text, 0.5)
+                v.show(text, 2)
+                v.fade(text, BLACK, 0.9)
+                v.show(BLACK, 0.2)
+                v.wipe(scene(), BLACK, 2.0, first=0.16)
+                *game, title = [l for l in v.loads() if l.kind in ("closed game", "title")]
+                if black > 10:
+                    self.assertEqual((game[0].use, game[0].notes, title.notes), (True, [], []))
+                    self.assertAlmostEqual(game[0].length, retime.LONGEST_RESTART, delta=0.01)
+                else:
+                    self.assertEqual((game, title.notes), ([], [retime.RESTARTED]))
+
+    def test_play_in_the_dark(self):
+        """Out of bounds the picture can go dark and come back like the game's title does. But no game was closed
+        before it and none is loaded after it."""
+        v, room, text = Video(), scene(), words(40, 60, BLACK, 10)
+        v.play(room, 1)
+        v.show(BLACK, 8)
+        v.fade(BLACK, text, 0.5)
+        v.show(text, 2)
+        v.fade(text, BLACK, 0.9)
+        v.show(BLACK, 0.2)
+        v.wipe(room, BLACK, 2.0, first=0.16)
+        v.play(room, 1)
+        start = v.now - 1 / 60
+        end = v.room(scene(), 0.1)
+        dark, load = v.loads()
+        self.assertEqual((dark.kind, dark.use, dark.notes), ("title", False, [retime.NOT_TITLE]))
+        self.near(load, "room", start, end, 0.02)
+
     def test_nothing_to_find(self):
         v = Video()
         v.show(scene(), 1)
@@ -428,6 +584,39 @@ class Lists(unittest.TestCase):
         self.assertTrue(510 < second.start < 900)
         self.assertEqual(retime.unseen(loads, 9), [])  # too many: this isn't the category
 
+    def test_start(self):
+        """A run starts with New Game, as its first level comes in, or after that level's intro."""
+        Load = retime.Load
+        level = lambda t: [Load(t, t + 0.3, "before crawl"), Load(t + 1.3, t + 1.4, "after crawl")]
+        story = [Load(100, 102, "New Game"), *[l for t in range(300, 3700, 200) for l in level(t)]]
+        again = [Load(4000, 4002, "New Game"), *level(4100)]  # the next attempt, which the video also leaves room for
+        later = [replace(l, start=l.start + 5000, end=l.end + 5000) for l in story]
+        at = lambda *a: retime.begins(*a)[0]
+        self.assertAlmostEqual(at(story + again, "Any%", 3600, 9000), 100 - retime.BEFORE_NEW_GAME)
+        self.assertAlmostEqual(at(again + later, "Any%", 3600, 9000), 5100 - retime.BEFORE_NEW_GAME)  # a reset comes first
+        self.assertAlmostEqual(at(story + later, "Any%", 3600, 9000), 5100 - retime.BEFORE_NEW_GAME)
+        self.assertAlmostEqual(at(story + later, "Any%", 3600, 9000, 70), 100 - retime.BEFORE_NEW_GAME)  # the link says which
+        self.assertIsNone(at(story[1:], "Any%", 3600, 9000))
+        free = [l for t in range(40, 1500, 100) for l in level(t)]  # 15 levels: one that was left again, then the run's 14
+        self.assertAlmostEqual(at(free, "Free Play", 1400, 1600), 141.4)
+        self.assertAlmostEqual(at(free[:-2], "Free Play", 1300, 2000), 41.4)
+        rush = [*level(10), Load(20, 20.1, "room"), Load(30, 30.1, "room"), Load(80, 80.1, "room"), *level(200)]
+        start, spread, _ = retime.begins(rush, "Minikit Rush", 3000, 3040)
+        self.assertEqual((start, round(spread, 2)), (30.1, 0.05))
+
+    def test_title_without_the_diner(self):
+        Load = retime.Load
+        title, diner, room = Load(10, 11, "title"), Load(20, 22, "Diner"), Load(30, 30.1, "room")
+        self.assertEqual(retime.stranded([title, Load(15, 15.02, "short"), diner, room]), [])
+        self.assertEqual(retime.stranded([room, title]), [])  # the video ends there
+        self.assertEqual(retime.stranded([title, room, diner]), [title])
+        self.assertEqual(retime.stranded([replace(title, use=False), room]), [])
+
+    def test_link(self):
+        for link, at in (("https://youtu.be/a?t=223", 223), ("https://www.youtube.com/watch?v=a&t=542s", 542), ("https://y.be/a?t=2m", 120),
+                         ("https://www.twitch.tv/videos/1?t=1h2m3s", 3723), ("https://y.be/a?start=90&x=1", 90), ("https://youtu.be/a", None)):
+            self.assertEqual(retime.linked(link), at)
+
     def test_margin(self):
         loads = [retime.Load(0, 1, "closed game"), retime.Load(2, 2.1, "room"), retime.Load(3, 9, "title", [], False)]
         self.assertAlmostEqual(retime.margin(loads, 60), 0.5, places=2)
@@ -444,7 +633,7 @@ class Lists(unittest.TestCase):
             good = sorted(folder.glob("*.mp4"))[0]
             jobs = Path(d) / "runs.csv"
             jobs.write_text(f"run,video,rta\na,{good},20\nb,{d}/none.mp4,20\n")
-            a = argparse.Namespace(jobs=2, limit=2, browser=None)
+            a = argparse.Namespace(jobs=2, limit=2, browser=None, keep=f"{d}/kept")
             with contextlib.redirect_stdout(io.StringIO()):
                 self.assertTrue(retime.batch(jobs, f"{d}/out", a))
             summary = Path(d) / "out/summary.csv"
@@ -456,6 +645,11 @@ class Lists(unittest.TestCase):
             with contextlib.redirect_stdout(io.StringIO()):
                 retime.batch(jobs, f"{d}/out", a)
             self.assertIn("a,0:00:20.000,123,", summary.read_text())
+            jobs.write_text(f"run,video,rta\na,{d}/gone.mp4,20\n")  # what was kept of it is enough
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertFalse(retime.batch(jobs, f"{d}/again", a))
+            again = next(csv.DictReader(io.StringIO((Path(d) / "again/summary.csv").read_text())))
+            self.assertEqual(again["without loads"], rows["a"]["without loads"])
 
     def test_edited_csv(self):
         with tempfile.TemporaryDirectory() as d:
@@ -486,17 +680,23 @@ if __name__ == "__main__":
 
 class Sheets(unittest.TestCase):
     def test_sheet(self):
-        """By time without loads in each category, with whole seconds, and a mark where the margins overlap."""
+        """By time without loads in each category, with whole seconds, and a mark where the margins overlap.
+
+        A run that didn't come out good has no place: it keeps its real time."""
         runs = [dict(run=n, runner=n.upper(), date="2020-01-01", category=c, rta=t, video="v")
-                for n, c, t in (("a", "Any%", "3600"), ("b", "Any%", "3601.4"), ("c", "Any%", "3700"), ("d", "Any%", "3800"), ("e", "100%", "9000"))]
+                for n, c, t in (("a", "Any%", "3600"), ("b", "Any%", "3601.4"), ("c", "Any%", "3700"), ("d", "Any%", "3800"),
+                                ("e", "100%", "9000"), ("f", "Any%", "3650"))]
         results = [dict(run=n, rta="", loads=l, margin=m, count="150", crop="", verdict=v, **{"without loads": t})
                    for n, l, t, m, v in (("a", "30.00", "0:59:30.000", "0.8", "good"), ("b", "32.50", "0:59:28.900", "0.9", "good"),
-                                         ("c", "20.00", "1:01:40.500", "0.6", "9 intro texts instead of 17"), ("d", "", "", "", "failed: gone"))]
+                                         ("c", "20.00", "1:01:40.500", "0.6", "9 intro texts instead of 17"), ("d", "", "", "", "failed: gone"),
+                                         ("f", "20.00", "1:00:30.000", "0.9", "good after a look: the desktop shows"))]
         lines = sheet.sheet(runs, results)
         self.assertEqual([(l["category"], l["runner"], l.get("place"), l["was"]) for l in lines],
-                         [("100%", "E", None, 1), ("Any%", "B", 1, 2), ("Any%", "A", 2, 1), ("Any%", "C", 3, 3), ("Any%", "D", None, 4)])
-        self.assertEqual([l.get("rounded") for l in lines], [None, "0:59:29", "0:59:30", "1:01:41", None])
-        self.assertEqual([l.get("order", "") for l in lines], ["", "", sheet.CLOSE, "", ""])
-        self.assertEqual([l["verdict"] for l in lines], ["not retimed", "good", "good", "9 intro texts instead of 17", "failed: gone"])
+                         [("100%", "E", None, 1), ("Any%", "B", 1, 2), ("Any%", "A", 2, 1), ("Any%", "F", 3, 3), ("Any%", "C", None, 4),
+                          ("Any%", "D", None, 5)])
+        self.assertEqual([l.get("rounded") for l in lines], [None, "0:59:29", "0:59:30", "1:00:30", None, None])
+        self.assertEqual([l.get("order", "") for l in lines], ["", "", sheet.CLOSE, "", "", ""])
+        self.assertEqual([l["verdict"] for l in lines][3:], ["good after a look: the desktop shows", "9 intro texts instead of 17", "failed: gone"])
+        self.assertEqual((lines[4]["without loads"], lines[5].get("without loads")), ("1:01:40.500", ""))
         self.assertEqual(lines[1]["board time"], "1:00:01")
         self.assertEqual(lines[1]["run"], "https://www.speedrun.com/lsw/runs/b")
