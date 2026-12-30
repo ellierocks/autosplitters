@@ -65,7 +65,7 @@ jobs:
       - uses: actions/setup-python@v6
         if: steps.changed.outputs.run
         with:
-          python-version: "3.14"
+          python-version: "3.15"
       - run: sudo apt-get update && sudo apt-get install -y ffmpeg
         if: steps.changed.outputs.run
       - run: pip install -r tools/retime/requirements.txt
