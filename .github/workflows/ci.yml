@@ -43,7 +43,7 @@ jobs:
       - uses: actions/setup-dotnet@v6
         if: steps.changed.outputs.run
         with:
-          dotnet-version: 10.0.x
+          dotnet-version: 11.0.x
       # The desktop LiveSplit script has to act the same as the Rust one.
       - run: tools/asl-check/run.sh
         if: steps.changed.outputs.run
