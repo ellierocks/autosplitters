@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.11](https://github.com/ellierocks/autosplitters/compare/lsw1-v0.2.10...lsw1-v0.2.11) - 2026-12-30
+
+### Added
+
+- *(retime)* retime many runs at once from their videos ([#51](https://github.com/ellierocks/autosplitters/pull/51))
+
+### Fixed
+
+- *(lsw1)* split once when Nocuts Noships skips an outro ([#60](https://github.com/ellierocks/autosplitters/pull/60))
+
+### Other
+
+- *(lsw1)* name the PC version that makes skipping status screens optional ([#61](https://github.com/ellierocks/autosplitters/pull/61))
+- *(lsw1)* say why saving is no load, and what was checked on patch 2 ([#53](https://github.com/ellierocks/autosplitters/pull/53))
+
 ## [0.2.10](https://github.com/ellierocks/autosplitters/compare/lsw1-v0.2.9...lsw1-v0.2.10) - 2026-12-29
 
 ### Fixed
