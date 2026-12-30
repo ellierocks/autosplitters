@@ -207,8 +207,8 @@ const VADER: i32 = 111;
 const OUTROS: &[i32] = &[5, 12, 21, 30, 31, 42, 59, 60, 74, DOOKU_OUTRO, 95, 96];
 const DOOKU_OUTRO: i32 = 82;
 
-/// The vehicle chapters. Older versions of Nocuts Noships skip one by loading its last level and
-/// ending it at once, so its end only counts after this many seconds in the chapter. Really playing
+/// The vehicle chapters. Unless Nocuts Noships skips status screens, it loads a level of one and
+/// ends it at once, so its end only counts after this many seconds in the chapter. Really playing
 /// one takes minutes.
 const VEHICLES: &[i32] = &[PODRACE, GUNSHIP, DOGFIGHT];
 const VEHICLE_MIN_SECONDS: u32 = 30;
@@ -530,19 +530,24 @@ impl Engine {
         }
     }
 
-    /// Nocuts Noships goes from a chapter's last level to the next chapter or the Diner when the
-    /// game requests the outro. The outro and the status screen never load, nor do the vehicle
-    /// chapters it skips on the way, so this is where the chapter ends.
-    fn skipped_outro(&self, old: &State, cur: &State) -> bool {
-        old.level != cur.level
-            && ![old.level, cur.level]
+    /// Nocuts Noships can skip status screens. It then goes from a chapter's last level to the next
+    /// chapter or the Diner when the game requests the outro, which never loads, so this is where
+    /// the chapter ends. If a request for its status screen is seen after this, that doesn't count
+    /// again.
+    fn skipped_outro(&mut self, old: &State, cur: &State) -> bool {
+        if old.level == cur.level
+            || [old.level, cur.level]
                 .iter()
                 .any(|level| OUTROS.contains(level))
-            && self
-                .history
-                .request
-                .any_of(OUTROS)
-                .is_some_and(|outro| self.ended != chapter_of(outro))
+        {
+            return false;
+        }
+        let Some(outro) = self.history.request.any_of(OUTROS) else {
+            return false;
+        };
+        let first = self.ended != chapter_of(outro);
+        self.ended = chapter_of(outro);
+        first
     }
 
     fn split(&mut self, s: &Settings, old: &State, cur: &State) -> bool {

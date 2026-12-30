@@ -224,22 +224,25 @@ startup {
         return had;
     });
 
-    // Nocuts Noships goes from a chapter's last level to the next chapter or the Diner when the game
-    // requests the outro. The outro and the status screen never load, nor do the vehicle chapters it
-    // skips on the way, so this is where the chapter ends.
+    // Nocuts Noships can skip status screens. It then goes from a chapter's last level to the next
+    // chapter or the Diner when the game requests the outro, which never loads, so this is where the
+    // chapter ends. If a request for its status screen is seen after this, that doesn't count again.
     vars.SkippedOutro = (Func<int, int, bool>)((from, to) => {
         if (from == to || vars.Outros.Contains(from) || vars.Outros.Contains(to)) return false;
         long now = Stopwatch.GetTimestamp(), last;
         foreach (int outro in vars.Outros)
-            if (lastSeen.TryGetValue("request " + outro, out last) && now - last <= Stopwatch.Frequency)
-                return vars.Ended != vars.ChapterOf(outro);
+            if (lastSeen.TryGetValue("request " + outro, out last) && now - last <= Stopwatch.Frequency) {
+                bool first = vars.Ended != vars.ChapterOf(outro);
+                vars.Ended = vars.ChapterOf(outro);
+                return first;
+            }
         return false;
     });
 
     // Ends this chapter, and says whether that splits. Its outro and its status screen come after each
-    // other, and only the first that splits counts. Older versions of Nocuts Noships skip a vehicle
-    // chapter by loading its last level and ending it at once, so the end of one only counts after 30
-    // seconds in the chapter. Really playing one takes minutes.
+    // other, and only the first that splits counts. Unless Nocuts Noships skips status screens, it loads
+    // a level of a vehicle chapter and ends it at once, so the end of one only counts after 30 seconds
+    // in the chapter. Really playing one takes minutes.
     var vehicles = new HashSet<int> { 23, 76, 86 }; // Podrace, Gunship and Dogfight
     vars.End = (Func<int, bool>)(chapter => {
         bool first = chapter != -1 && vars.Ended != chapter;

@@ -73,10 +73,9 @@ Desktop LiveSplit doesn't let a script reset a finished run, so reset by hand af
 - **The outros under "End the run on"** split when the game starts that exact cutscene or, for Dooku, asks for the outro.
 - **The shop** has 49 items that cost studs: 8 hints, 31 characters and 10 extras. The split comes when the last one is
   bought, whichever it is. The first five hints are free and don't count.
-- **Nocuts Noships** needs no setting. It goes straight from a chapter to the next one, without the outro and the status
-  screen, and the chapter splits as it does. The vehicle chapters it skips don't split, so leave them out of your
-  splits. Older versions show the status screens and load the vehicle chapters for a moment, so a vehicle chapter
-  that ends within 30 seconds never splits. Playing one takes minutes.
+- **Nocuts Noships** needs no setting, whether it shows the status screens or skips them. A chapter splits once, as the
+  game leaves its last room. The vehicle chapters it skips don't split, so leave them out of your splits. It can load
+  one for a moment, so a vehicle chapter that ends within 30 seconds never splits. Playing one takes minutes.
 - **Podrace co-op** works. Its rollback replays the last few frames, so a value the game already had within the last
   second doesn't count as a change.
 
