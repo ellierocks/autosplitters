@@ -18,6 +18,15 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2 # The pull request's merge commit and the main commit it merges into.
+      # A pull request runs the desktop script's check only if it changes something the check reads.
+      - name: Changed
+        id: changed
+        run: |
+          if [ "$GITHUB_EVENT_NAME" != pull_request ] || ! git diff --quiet HEAD^1 HEAD -- lsw1 tools/asl-check .github/workflows/ci.yml; then
+            echo "run=1" >> "$GITHUB_OUTPUT"
+          fi
       - name: Install pinned Rust toolchain
         run: rustup show active-toolchain
       - uses: Swatinem/rust-cache@v2
@@ -32,19 +41,34 @@ jobs:
       - run: cargo test --workspace --target x86_64-unknown-linux-gnu --locked
       - run: cargo clippy --workspace --target x86_64-unknown-linux-gnu --locked --tests -- -D warnings
       - uses: actions/setup-dotnet@v6
+        if: steps.changed.outputs.run
         with:
           dotnet-version: 10.0.x
       # The desktop LiveSplit script has to act the same as the Rust one.
       - run: tools/asl-check/run.sh
+        if: steps.changed.outputs.run
 
   retime:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2 # The pull request's merge commit and the main commit it merges into.
+      # Nothing else in the repository affects retime.
+      - name: Changed
+        id: changed
+        run: |
+          if [ "$GITHUB_EVENT_NAME" != pull_request ] || ! git diff --quiet HEAD^1 HEAD -- tools/retime .github/workflows/ci.yml; then
+            echo "run=1" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/setup-python@v6
+        if: steps.changed.outputs.run
         with:
           python-version: "3.14"
       - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+        if: steps.changed.outputs.run
       - run: pip install -r tools/retime/requirements.txt
+        if: steps.changed.outputs.run
       - run: python -m unittest discover tools/retime
+        if: steps.changed.outputs.run
