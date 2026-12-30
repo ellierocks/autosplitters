@@ -62,7 +62,7 @@ jobs:
           if [ "$GITHUB_EVENT_NAME" != pull_request ] || ! git diff --quiet HEAD^1 HEAD -- tools/retime .github/workflows/ci.yml; then
             echo "run=1" >> "$GITHUB_OUTPUT"
           fi
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         if: steps.changed.outputs.run
         with:
           python-version: "3.14"
