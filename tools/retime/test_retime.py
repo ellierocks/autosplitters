@@ -390,8 +390,11 @@ class Loads(unittest.TestCase):
         """The game is gone until its first legal screen, and loads the title while its last text fades."""
         legal, text, saved = words(20, 100, BLACK), words(40, 60, BLACK, 10), STARS.copy()
         saved[21:26, 65:95] = saved[69:74, 65:95] = 170
-        for desktop in (BLACK, scene()):  # what the recording shows without the game
-            with self.subTest(black=desktop is BLACK):
+        for desktop, notice in ((BLACK, False), (scene(), False), (BLACK, True)):  # what shows without the game
+            with self.subTest(black=desktop is BLACK, notice=notice):
+                noted = lambda picture: picture if not notice else np.where(corner, 150, picture).astype(np.float32)
+                corner = np.zeros((H, W), bool)
+                corner[98:114, 120:156] = True  # where a launcher says it is there, soon after the game starts
                 v = Video()
                 v.play(scene(), 1)
                 v.show(STARS, 0.5)
@@ -401,12 +404,13 @@ class Loads(unittest.TestCase):
                 v.show(BLACK, 0.5)
                 opened = v.now
                 v.fade(BLACK, legal, 0.5)
-                v.show(legal, 3.2)
-                v.fade(legal, BLACK, 0.5)
-                v.fade(BLACK, text, 0.5)
-                v.show(text, 2)
+                v.show(legal, 1.5)
+                v.show(noted(legal), 1.7)
+                v.fade(noted(legal), noted(BLACK), 0.5)
+                v.fade(noted(BLACK), noted(text), 0.5)
+                v.show(noted(text), 2)
                 fades = v.now
-                v.fade(text, BLACK, 0.9)
+                v.fade(noted(text), BLACK, 0.9)
                 v.show(BLACK, 0.2)
                 end = v.now
                 v.wipe(scene(), BLACK, 2.0, first=0.16)
@@ -445,28 +449,58 @@ class Loads(unittest.TestCase):
                 self.assertAlmostEqual(game.end, opened, delta=0.07)
 
     def test_desktop_for_long(self):
-        """Little moves on a desktop. After ten seconds of that it no longer matters when the game went."""
-        v, room, legal, text = Video(), scene(), words(20, 100, BLACK), words(40, 60, BLACK, 10)
-        v.show(STARS, 1.5)
-        v.wipe(room, STARS, 2.0, first=0.16)
-        v.play(room, 1)
-        desktop = scene()
-        for k in range(12 * v.fps):
-            v.frames.append(desktop.copy())
-            v.frames[-1][50:54, 30 + k % 90 : 34 + k % 90] = 255  # a pointer
-        v.show(BLACK, 0.5)  # the game's new window
+        """Little moves on a desktop. After ten seconds of that it no longer matters when the game went, also if the
+        game's new window stays black for a while: that black is not where the game closed."""
+        legal, text = words(20, 100, BLACK), words(40, 60, BLACK, 10)
+        for window in (0.5, 2.5):
+            with self.subTest(window=window):
+                v, room = Video(), scene()
+                v.show(STARS, 1.5)
+                v.wipe(room, STARS, 2.0, first=0.16)
+                v.play(room, 1)
+                desktop = scene()
+                for k in range(12 * v.fps):
+                    v.frames.append(desktop.copy())
+                    v.frames[-1][50:54, 30 + k % 90 : 34 + k % 90] = 255  # a pointer
+                if window > 1:
+                    v.show(v.frames[-1], 1.5)  # the pointer rests, and moves once more as the window opens
+                    v.play(desktop, 0.1)
+                v.show(np.zeros((H, W), np.float32), window)  # the game's new window
+                opened = v.now
+                v.fade(BLACK, legal, 0.5)
+                v.show(legal, 3.2)
+                v.fade(legal, BLACK, 0.5)
+                v.fade(BLACK, text, 0.5)
+                v.show(text, 2)
+                v.fade(text, BLACK, 0.9)
+                v.show(BLACK, 0.2)
+                v.wipe(scene(), BLACK, 2.0, first=0.16)
+                (game,) = [l for l in v.loads() if l.kind == "closed game"]
+                self.assertEqual((game.use, game.notes), (True, []))
+                self.assertAlmostEqual(game.length, retime.LONGEST_RESTART, delta=0.01)
+                self.assertAlmostEqual(game.end, opened, delta=0.07)
+
+    def test_film_after_the_legal_screen(self):
+        """NVIDIA's film goes black twice, as far apart as the legal screen stands, and the text follows it the same
+        way. But the legal screen stood still in between, and the game was back from there."""
+        v, legal, text = Video(), words(20, 100, BLACK), words(40, 60, BLACK, 10)
+        v.play(scene(), 1)
+        v.show(STARS, 0.5)
+        v.show(BLACK, 4)
         opened = v.now
         v.fade(BLACK, legal, 0.5)
         v.show(legal, 3.2)
         v.fade(legal, BLACK, 0.5)
+        v.play(scene(), 1)
+        v.show(BLACK, 0.3)
+        v.play(scene(), 1.85)
+        v.show(BLACK, 1.3)
         v.fade(BLACK, text, 0.5)
-        v.show(text, 2)
+        v.show(text, 2.3)
         v.fade(text, BLACK, 0.9)
         v.show(BLACK, 0.2)
         v.wipe(scene(), BLACK, 2.0, first=0.16)
         (game,) = [l for l in v.loads() if l.kind == "closed game"]
-        self.assertEqual((game.use, game.notes), (True, []))
-        self.assertAlmostEqual(game.length, retime.LONGEST_RESTART, delta=0.01)
         self.assertAlmostEqual(game.end, opened, delta=0.07)
 
     def test_first_screens_not_recorded(self):

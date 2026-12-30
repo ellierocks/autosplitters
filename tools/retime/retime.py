@@ -550,7 +550,7 @@ class Finder:
         seen = abs(gone - skipped) < 0.06
         return first / f - self.late, gone if seen else skipped, seen
 
-    def legal(self, a, title):
+    def legal(self, a, title, loose=False):
         """The first frame that shows the legal screen before the title that starts to load at that time, or None.
 
         It takes 4.1 to 4.35 s, with nothing before and after it, or the desktop around a small window."""
@@ -562,7 +562,17 @@ class Finder:
         if not len(t):
             return None
         good = np.zeros(len(t), bool)
-        same = apart(t + k(0.8), t + k(3)) < 0.3
+        # It stands still, though a launcher's notice may come up over its lower right corner. NVIDIA's film goes
+        # black now and then, which is the same picture at two moments, so most of it has to be the same in between
+        # as well: all but what a small thing on top of it can change.
+        rest = np.ones(p.shape[1:], bool)
+        rest[round(0.8 * p.shape[1]) :, 5:] = False
+        same, most = np.abs(p[t + k(0.8)] - p[t + k(3)])[:, rest].mean(1) < 0.3, round(0.9 * p[0].size)
+        for between in (1.5, 2.2):
+            d = np.abs(p[t + k(0.8)] - p[t + k(between)]).reshape(len(t), -1)
+            same &= np.partition(d, most - 1, 1)[:, :most].mean(1) < 0.3
+        if loose:  # enough to tell a title whose text flickered from a level, with what follows the title
+            same |= apart(t + k(0.8), t + k(3)) < 0.3
         for n in range(k(4.1), k(4.45) + 1):
             good |= same & (apart(t + k(3), t + n + k(0.05)) > 1)
         good &= apart(t - k(0.05), t + k(1.5)) > 1
@@ -604,7 +614,8 @@ class Finder:
             # shows later. But if the picture stood still before that, the game may have gone earlier and left it.
             last = max([w.first + 1 for w in self.found if w.first < legal] + [lo])
             black = [last + x for x, y in runs(self.off[last:legal] & (self.move[last:legal] < 0.6)) if x and y - x >= f]
-            if black and not self.still[black[0] - round(0.2 * f) : black[0]].all():
+            # And if something stood still right before the black, that was the desktop, and the black a new window.
+            if black and not self.still[black[0] - round(0.2 * f) : black[0]].all() and start > black[0] - 0.35 * f:
                 start = min(start, black[0])
             elif (legal - start) / f < LONGEST_RESTART:
                 # On a desktop little moves but a pointer, and windows come and go at once. If that is all for as long
@@ -657,7 +668,7 @@ class Finder:
                     dark = None if how == "wipe" else self.went_dark(a, b)
                     if dark is not None:  # the same load as with icons, which come 0.25 s after the black and 0.12 s into it
                         start, how = dark + DARK, "Diner"
-                    if how == "cut" and self.legal(a, end - TITLE):  # the text flickered
+                    if how == "cut" and self.legal(a, end - TITLE, loose=True):  # the text flickered
                         start, how = end - TITLE - TITLE_TEXT, "fade"
                     if how == "fade":
                         start += TITLE_TEXT

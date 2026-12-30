@@ -97,7 +97,10 @@ Some things can't be seen, so they are estimated and widen the margin:
 - **A closed game** counts from 0.4 s after its window went, which is about when the game itself is gone. That is
   seen when the game was closed right after saving, or when the recording goes black after the game's last wipe. A
   recording that shows the desktop instead is for a person to look at, unless little more than a pointer moved for
-  the 10 s that count at most. Nobody stands around for that long in a run, so the game was gone by then.
+  the 10 s that count at most. Nobody stands around for that long in a run, so the game was gone by then. Black that
+  follows a desktop is the game's new window, not where the game went.
+- **The game is back** when its first legal screen starts to fade in. A launcher's notice may come up over the lower
+  right corner of that screen. NVIDIA's film after it goes black now and then, but doesn't stand still in between.
 - **A game that starts without its legal screens being found** was closed for a time that can't be seen. That run
   is for a person to look at, unless the recording was black for so long before the title that the game was gone for
   more than the 10 s anyway. Some recordings only show the game again from NVIDIA's film.
