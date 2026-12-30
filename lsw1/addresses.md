@@ -67,7 +67,7 @@ are for the Japanese exe unless they say otherwise.
   counts it down from the frame START is pressed, or after 25 seconds.
 - **An outro's end** is the request for the status screen, which each outro level's file names as its next level
   (`other_level`). `maul_f.txt`, `gunship_b.txt` and `vader_c.txt` do the same.
-- **Nocuts Noships** can skip status screens (always in Podrace's 3.7 to 3.9, an option since 4.0 and PC 1.4). It then
+- **Nocuts Noships** can skip status screens (always in Podrace's 3.7 to 3.9, an option since 4.0 and PC 2.1). It then
   changes the level switch itself: when the requested level is an outro, a status screen or a vehicle chapter, it applies
   the rewards and loads the next chapter or the Diner instead. The request for the outro is held until then, so a chapter
   ends when the level changes to something else within a second of it. Otherwise (also GameCube 2.2, PC 1.9.x) the outro
