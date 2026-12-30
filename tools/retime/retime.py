@@ -707,7 +707,7 @@ class Finder:
                 else:
                     new = [(min(start, ready), ready, "before crawl"), (min(skipped + CRAWL_FADE, end), end, "after crawl")]
                     doubt = not seen
-                    sure = sure and (seen or not moves(new[1][0]))
+                    sure = sure and not moves(new[1][0])
             why = "" if sure else "probably not a load, so it is not counted"
             found += [Load(*l, ([why] if why else []) + lost, not why) for l in new if l[1] > l[0]]
             if doubt and new[-1][1] > new[-1][0] and found[-1].use and found[-1].length > 0.5:
