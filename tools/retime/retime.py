@@ -307,8 +307,8 @@ class Finder:
     def passing(self, level, lit):
         """What is drawn over the game for a while, like a chat box: masks, and which of them holds in each frame.
 
-        That is what stays lit all through a dark stretch that has nothing else for a moment. Nothing of the game does:
-        whatever it shows on its stars comes and goes."""
+        That is what stays lit at the sides all through a dark stretch that has nothing else for a moment. Nothing of
+        the game does: whatever it shows on its stars comes and goes."""
         def wider(mask):  # a little more, as its edges flicker
             out = mask.copy()
             out[1:] |= mask[:-1]
@@ -317,12 +317,14 @@ class Finder:
 
         share = lit.mean((1, 2))
         masks, local = [np.zeros(lit.shape[1:], bool)], np.zeros(self.n, np.int32)
+        sides = np.ones(lit.shape[1:], bool)
+        sides[:, 3:5] = False  # the game's own words stand in the middle, and "Game saved" stays until the game is closed
         for a, b in runs((level < 38) & (share < 0.25)):
             if b - a < 0.5 * self.fps:
                 continue
             # Where the game shows nothing, if it ever does. On black, faint words are only just lit, and not in every frame.
             least = share[a:b] <= max(share[a:b].min() + 0.004, np.percentile(share[a:b], 5))
-            there = (lit[a:b][least].mean(0) > 0.5) & (lit[a:b].mean(0) > 0.5)
+            there = (lit[a:b][least].mean(0) > 0.5) & (lit[a:b].mean(0) > 0.5) & sides
             if least.sum() < 0.15 * self.fps or not there.any() or there.mean() > 0.12:
                 there[:] = False
             else:
@@ -337,7 +339,7 @@ class Finder:
             rest = lit[a:b] & ~there
             since = np.where(rest.all(0), 0, b - a - np.argmin(rest[::-1], axis=0))  # from when each cell is lit to the end
             for k in np.unique(since[(since > 0) & (since <= b - a - 5)]):
-                more = there | wider((since >= k - 1) & (since <= k + 1))
+                more = there | wider((since >= k - 1) & (since <= k + 1) & sides)
                 empty = (rest[k + 2 :] & ~more).mean((1, 2)) < 0.004
                 if more.mean() <= 0.12 and np.convolve(empty, np.ones(3), "valid").max() == 3:
                     local[a + k - 1 : b] = len(masks)
@@ -697,14 +699,15 @@ class Finder:
                         # Not even START can be seen, so where it was pressed in between is a guess.
                         ready = skipped = max(start, min(faded, end - CRAWL_FADE) if faded else start + (end - start - CRAWL_FADE) / 2)
                         textless.append(start)
+                # The game stands still while it loads. If the screen doesn't, something moves in the dark there.
+                moves = lambda t: end - t > 0.2 and self.still[round((t + self.late) * f) : b - 1].mean() < 0.5
                 if ready is None:
                     new = [(start, end, "room")]
-                    k = round((start + self.late) * f)
-                    if end - start > 0.2 and self.still[k : b - 1].mean() < 0.5:
-                        sure = False  # the game stands still while it loads, so something moved in the dark here
+                    sure = sure and not moves(start)
                 else:
                     new = [(min(start, ready), ready, "before crawl"), (min(skipped + CRAWL_FADE, end), end, "after crawl")]
                     doubt = not seen
+                    sure = sure and (seen or not moves(new[1][0]))
             why = "" if sure else "probably not a load, so it is not counted"
             found += [Load(*l, ([why] if why else []) + lost, not why) for l in new if l[1] > l[0]]
             if doubt and new[-1][1] > new[-1][0] and found[-1].use and found[-1].length > 0.5:

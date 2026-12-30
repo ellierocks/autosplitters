@@ -388,29 +388,33 @@ class Loads(unittest.TestCase):
 
     def test_closed_game(self):
         """The game is gone until its first legal screen, and loads the title while its last text fades."""
-        v, legal, text = Video(), words(20, 100, BLACK), words(40, 60, BLACK, 10)
-        saved = STARS.copy()
+        legal, text, saved = words(20, 100, BLACK), words(40, 60, BLACK, 10), STARS.copy()
         saved[21:26, 65:95] = saved[69:74, 65:95] = 170
-        v.play(scene(), 1)
-        v.show(saved, 1)
-        closed = v.now + retime.CLOSING
-        v.show(BLACK, 4)
-        opened = v.now
-        v.fade(BLACK, legal, 0.5)
-        v.show(legal, 3.2)
-        v.fade(legal, BLACK, 0.5)
-        v.fade(BLACK, text, 0.5)
-        v.show(text, 2)
-        fades = v.now
-        v.fade(text, BLACK, 0.9)
-        v.show(BLACK, 0.2)
-        end = v.now
-        v.wipe(scene(), BLACK, 2.0, first=0.16)
-        game, title = v.loads()
-        self.assertEqual((game.kind, game.use, game.notes), ("closed game", True, []))
-        self.assertAlmostEqual(game.start, closed, delta=0.05)
-        self.assertAlmostEqual(game.end, opened, delta=0.07)
-        self.near(title, "title", fades, end, 0.05)
+        for desktop in (BLACK, scene()):  # what the recording shows without the game
+            with self.subTest(black=desktop is BLACK):
+                v = Video()
+                v.play(scene(), 1)
+                v.show(STARS, 0.5)
+                v.show(saved, 2)
+                closed = v.now + retime.CLOSING
+                v.show(desktop, 3.5)
+                v.show(BLACK, 0.5)
+                opened = v.now
+                v.fade(BLACK, legal, 0.5)
+                v.show(legal, 3.2)
+                v.fade(legal, BLACK, 0.5)
+                v.fade(BLACK, text, 0.5)
+                v.show(text, 2)
+                fades = v.now
+                v.fade(text, BLACK, 0.9)
+                v.show(BLACK, 0.2)
+                end = v.now
+                v.wipe(scene(), BLACK, 2.0, first=0.16)
+                game, title = v.loads()
+                self.assertEqual((game.kind, game.use, game.notes), ("closed game", True, []))
+                self.assertAlmostEqual(game.start, closed, delta=0.05)
+                self.assertAlmostEqual(game.end, opened, delta=0.07)
+                self.near(title, "title", fades, end, 0.05)
 
     def test_game_closed_in_a_room(self):
         """A recording goes black when the game is gone, darker than the stars, whatever the desktop shows after that."""
